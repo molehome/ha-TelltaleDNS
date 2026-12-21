@@ -1,2 +1,2 @@
-# ha-telltaleDNS
-TellTaleDNS integration for Home Assistant
+# ha-TelltaleDNS
+TelltaleDNS integration for Home Assistant
