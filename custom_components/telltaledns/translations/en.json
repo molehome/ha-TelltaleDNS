@@ -1,0 +1,343 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to TelltaleDNS",
+        "description": "You need an API token. To only look, make one with the **analytics:read** and **config:read** permissions. To also change things from Home Assistant, make one with the **write** role.",
+        "data": {
+          "url": "Address",
+          "backup_url": "Second node (optional)",
+          "token": "API token",
+          "verify_ssl": "Check the HTTPS certificate",
+          "allow_control": "Let Home Assistant make changes"
+        },
+        "data_description": {
+          "url": "Where you open TelltaleDNS's web page, for example {example}.",
+          "backup_url": "Another node of the same cluster. Home Assistant uses it when the first can't be reached, so you still hear about it when that node dies.",
+          "token": "In TelltaleDNS: Settings → API tokens.",
+          "verify_ssl": "Turn this off only if TelltaleDNS uses a certificate you made yourself.",
+          "allow_control": "Adds switches for blocking, safe search, services, filter lists and maintenance. You can change this later."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the connection",
+        "description": "Enter the API token again, or a new one.",
+        "data": {
+          "url": "Address",
+          "backup_url": "Second node (optional)",
+          "token": "API token",
+          "verify_ssl": "Check the HTTPS certificate"
+        },
+        "data_description": {
+          "url": "Where you open TelltaleDNS's web page, for example {example}.",
+          "backup_url": "Another node of the same cluster. Home Assistant uses it when the first can't be reached, so you still hear about it when that node dies.",
+          "token": "In TelltaleDNS: Settings → API tokens.",
+          "verify_ssl": "Turn this off only if TelltaleDNS uses a certificate you made yourself."
+        }
+      },
+      "reauth_confirm": {
+        "title": "TelltaleDNS needs a new API token",
+        "description": "The API token no longer works. It may have expired or been revoked.",
+        "data": {
+          "token": "API token"
+        },
+        "data_description": {
+          "token": "In TelltaleDNS: Settings → API tokens."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach TelltaleDNS at this address.",
+      "different_cluster": "This isn't a node of the same cluster.",
+      "invalid_auth": "TelltaleDNS doesn't accept this API token.",
+      "invalid_url": "Enter an address such as 192.168.1.2:8053, without a user name or password.",
+      "missing_permission": "This API token can't read statistics. It needs the analytics:read permission.",
+      "read_only_token": "This API token can only read. Use one with the write role, or turn off changes."
+    },
+    "abort": {
+      "already_configured": "This TelltaleDNS node or cluster is already set up.",
+      "reauth_successful": "The new API token works.",
+      "reconfigure_successful": "The connection was changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "TelltaleDNS options",
+        "data": {
+          "allow_control": "Let Home Assistant make changes",
+          "pause_minutes": "Turning blocking off lasts",
+          "services": "Services to show as switches"
+        },
+        "data_description": {
+          "allow_control": "Needs an API token that may make changes. Changes to groups and lists are saved in TelltaleDNS and take priority over its configuration file.",
+          "pause_minutes": "TelltaleDNS always turns blocking back on, after a day at most. A token with chosen permissions can pause for 60 minutes at most.",
+          "services": "Each group gets a switch for every service you pick, such as YouTube or TikTok."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach TelltaleDNS.",
+      "invalid_auth": "TelltaleDNS doesn't accept the API token.",
+      "read_only_token": "The API token can only read. Add one with the write role first, with Reconfigure."
+    }
+  },
+  "device": {
+    "group": {
+      "name": "Group {group}"
+    },
+    "node": {
+      "name": "Node {node}"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "node_serving": {
+        "name": "Serving DNS",
+        "state": {
+          "on": "Serving",
+          "off": "Not serving"
+        },
+        "state_attributes": {
+          "role": {
+            "name": "Role"
+          },
+          "reasons": {
+            "name": "Problems"
+          }
+        }
+      },
+      "blocking_state": {
+        "name": "Blocking",
+        "state": {
+          "on": "On",
+          "off": "Paused"
+        }
+      },
+      "group_blocking_state": {
+        "name": "Blocking",
+        "state": {
+          "on": "On",
+          "off": "Paused"
+        }
+      }
+    },
+    "button": {
+      "refresh_lists": {
+        "name": "Refresh filter lists"
+      }
+    },
+    "event": {
+      "anomaly": {
+        "name": "Device anomaly",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "rate_spike": "Unusually many queries",
+              "domain_volume": "Unusually many queries to one domain",
+              "drift": "New domains for this device",
+              "beacon": "Regular check-ins to one domain",
+              "nxdomain_storm": "Many names that don't exist",
+              "dga": "Random-looking names",
+              "reverse_sweep": "Looking up many local addresses",
+              "other": "Other"
+            }
+          },
+          "device": {
+            "name": "Device"
+          },
+          "address": {
+            "name": "Address"
+          },
+          "domain": {
+            "name": "Domain"
+          },
+          "detail": {
+            "name": "Detail"
+          },
+          "started": {
+            "name": "Started"
+          }
+        }
+      }
+    },
+    "select": {
+      "group_youtube": {
+        "name": "YouTube restriction",
+        "state": {
+          "off": "Off",
+          "moderate": "Moderate",
+          "strict": "Strict"
+        }
+      }
+    },
+    "sensor": {
+      "health": {
+        "name": "Health",
+        "state": {
+          "healthy": "Healthy",
+          "degraded": "Degraded",
+          "severe": "Severe"
+        },
+        "state_attributes": {
+          "reasons": {
+            "name": "Reasons"
+          },
+          "nodes_not_answering": {
+            "name": "Nodes not answering"
+          }
+        }
+      },
+      "queries": {
+        "name": "Queries (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "blocked": {
+        "name": "Blocked (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "cached": {
+        "name": "Answered from cache (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "forwarded": {
+        "name": "Forwarded (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "nxdomain": {
+        "name": "Names that don't exist (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "servfail": {
+        "name": "Failed (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "active_clients": {
+        "name": "Active devices (24 hours)",
+        "unit_of_measurement": "devices"
+      },
+      "filter_names": {
+        "name": "Names on filter lists",
+        "unit_of_measurement": "names"
+      },
+      "anomalies": {
+        "name": "Unacknowledged anomalies",
+        "unit_of_measurement": "anomalies"
+      },
+      "group_queries": {
+        "name": "Queries (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "group_blocked": {
+        "name": "Blocked (24 hours)",
+        "unit_of_measurement": "queries"
+      },
+      "group_devices": {
+        "name": "Devices this hour",
+        "unit_of_measurement": "devices"
+      },
+      "blocked_percent": {
+        "name": "Blocked share (24 hours)"
+      },
+      "cache_hit_percent": {
+        "name": "Cache hits (24 hours)"
+      },
+      "upstream_latency": {
+        "name": "Upstream latency"
+      },
+      "cache_latency": {
+        "name": "Cache latency"
+      },
+      "paused_until": {
+        "name": "Blocking paused until"
+      },
+      "node_qps": {
+        "name": "Query rate"
+      },
+      "node_servfail_percent": {
+        "name": "Failed queries"
+      },
+      "node_upstream_p90": {
+        "name": "Upstream latency (90th percentile)"
+      }
+    },
+    "switch": {
+      "blocking": {
+        "name": "Blocking"
+      },
+      "group_blocking": {
+        "name": "Blocking",
+        "state_attributes": {
+          "paused_until": {
+            "name": "Paused until"
+          }
+        }
+      },
+      "group_safe_search": {
+        "name": "Safe search"
+      },
+      "group_service": {
+        "name": "Block {service}"
+      },
+      "list": {
+        "name": "Filter list {list}"
+      },
+      "node_maintenance": {
+        "name": "Maintenance",
+        "state_attributes": {
+          "until": {
+            "name": "Until"
+          },
+          "reason": {
+            "name": "Reason"
+          }
+        }
+      }
+    },
+    "update": {
+      "node_update": {
+        "name": "Update"
+      }
+    }
+  },
+  "exceptions": {
+    "change_failed": {
+      "message": "TelltaleDNS didn't make the change: {error}"
+    },
+    "not_a_blocking_switch": {
+      "message": "Choose a TelltaleDNS blocking switch for this action."
+    },
+    "not_a_maintenance_switch": {
+      "message": "Choose a TelltaleDNS maintenance switch for this action."
+    },
+    "paused_for_everyone": {
+      "message": "Blocking is paused for everyone. Turn on the main blocking switch instead."
+    }
+  },
+  "services": {
+    "pause_blocking": {
+      "name": "Pause blocking",
+      "description": "Pauses blocking for a set time, for everyone or one group. It comes back on by itself.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "From one minute to 24 hours. A token with chosen permissions can pause for 60 minutes at most."
+        }
+      }
+    },
+    "start_maintenance": {
+      "name": "Start maintenance",
+      "description": "Puts a node in maintenance: load balancers stop using it and its alerts are muted. It ends by itself.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "From one minute to 24 hours. Left out, the node's own default applies."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Shown in TelltaleDNS and its audit log."
+        }
+      }
+    }
+  }
+}

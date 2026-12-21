@@ -1,0 +1,5 @@
+pytest-homeassistant-custom-component==0.13.375
+ruff==0.17.8
+# Pinned to what Home Assistant 2026.10 pins; newer releases break its test harness.
+habluetooth==7.1.2
+bluetooth-auto-recovery==1.6.4

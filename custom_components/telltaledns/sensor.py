@@ -1,0 +1,290 @@
+"""Sensors: statistics, health and per-group and per-node numbers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .coordinator import TelltaleConfigEntry, TelltaleCoordinator, TelltaleData
+from .entity import (
+    TelltaleEntity,
+    TelltaleGroupEntity,
+    TelltaleNodeEntity,
+    add_for_each,
+)
+
+PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class TelltaleSensorDescription(SensorEntityDescription):
+    """Describes a sensor of the whole deployment."""
+
+    value: Callable[[TelltaleData], int | float | str | datetime | None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class TelltaleItemSensorDescription(SensorEntityDescription):
+    """Describes a sensor of a group or node."""
+
+    field: str
+
+
+def _typical_latency(data: TelltaleData, path: str) -> float | None:
+    """This hour's median for a path, weighted over client protocols.
+
+    Rows are named `<path>/<protocol>`, such as `cache/udp`.
+    """
+    rows = [
+        r
+        for r in data.summary.get("latency") or []
+        if r["key"].split("/")[0] == path and r["count"]
+    ]
+    if not rows:
+        return None
+    return sum(r["p50Ms"] * r["count"] for r in rows) / sum(r["count"] for r in rows)
+
+
+def _count(key: str, *, enabled: bool = True) -> TelltaleSensorDescription:
+    """A total of the last 24 hours. It can fall, so it isn't a running total."""
+    return TelltaleSensorDescription(
+        key=key,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=enabled,
+        value=lambda data: data.summary.get(key),
+    )
+
+
+SENSORS = (
+    TelltaleSensorDescription(
+        key="health",
+        device_class=SensorDeviceClass.ENUM,
+        options=["healthy", "degraded", "severe"],
+        value=lambda data: data.health.get("level"),
+    ),
+    _count("queries"),
+    _count("blocked"),
+    TelltaleSensorDescription(
+        key="blocked_percent",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda data: data.summary.get("blockedPercent"),
+    ),
+    _count("cached", enabled=False),
+    TelltaleSensorDescription(
+        key="cache_hit_percent",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda data: data.summary.get("cacheHitPercent"),
+    ),
+    _count("forwarded", enabled=False),
+    _count("nxdomain", enabled=False),
+    _count("servfail", enabled=False),
+    TelltaleSensorDescription(
+        key="active_clients",
+        state_class=SensorStateClass.MEASUREMENT,
+        value=lambda data: data.summary.get("activeClients"),
+    ),
+    TelltaleSensorDescription(
+        key="upstream_latency",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda data: _typical_latency(data, "upstream"),
+    ),
+    TelltaleSensorDescription(
+        key="cache_latency",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value=lambda data: _typical_latency(data, "cache"),
+    ),
+    TelltaleSensorDescription(
+        key="filter_names",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: data.info.get("filterNames"),
+    ),
+)
+
+ANOMALIES = TelltaleSensorDescription(
+    key="anomalies",
+    state_class=SensorStateClass.MEASUREMENT,
+    value=lambda data: (
+        None
+        if data.anomalies is None
+        else sum(not a.get("informational") for a in data.anomalies)
+    ),
+)
+
+PAUSED_UNTIL = TelltaleSensorDescription(
+    key="paused_until",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    value=lambda data: data.paused_until(),
+)
+
+GROUP_SENSORS = tuple(
+    TelltaleItemSensorDescription(
+        key=key,
+        field=name,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+    )
+    for key, name in (
+        ("queries", "queries24h"),
+        ("blocked", "blocked24h"),
+        ("devices", "devicesThisHour"),
+    )
+)
+
+NODE_SENSORS = (
+    TelltaleItemSensorDescription(
+        key="qps",
+        field="qps",
+        native_unit_of_measurement="q/s",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    TelltaleItemSensorDescription(
+        key="servfail_percent",
+        field="servfailPercent",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    TelltaleItemSensorDescription(
+        key="upstream_p90",
+        field="upstreamP90Ms",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: TelltaleConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the sensors."""
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    descriptions = list(SENSORS)
+    if data.anomalies is not None:
+        descriptions.append(ANOMALIES)
+    if data.blocking is not None:
+        descriptions.append(PAUSED_UNTIL)
+    async_add_entities(TelltaleSensor(coordinator, d) for d in descriptions)
+    add_for_each(
+        coordinator,
+        async_add_entities,
+        lambda: coordinator.data.groups or {},
+        lambda name: [TelltaleGroupSensor(coordinator, name, d) for d in GROUP_SENSORS],
+    )
+    add_for_each(
+        coordinator,
+        async_add_entities,
+        lambda: coordinator.data.nodes,
+        lambda node: [TelltaleNodeSensor(coordinator, node, d) for d in NODE_SENSORS],
+    )
+
+
+class TelltaleSensor(TelltaleEntity, SensorEntity):
+    """A sensor of the whole deployment."""
+
+    entity_description: TelltaleSensorDescription
+    # Reasons can name devices and nodes: show them, but keep no history.
+    _unrecorded_attributes = frozenset({"reasons", "nodes_not_answering"})
+
+    def __init__(
+        self, coordinator: TelltaleCoordinator, description: TelltaleSensorDescription
+    ) -> None:
+        """Set up the sensor."""
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> int | float | str | datetime | None:
+        """The current value."""
+        return self.entity_description.value(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Why the health isn't good."""
+        if self.entity_description.key != "health":
+            return None
+        health = self.coordinator.data.health
+        return {
+            "reasons": [r["summary"] for r in health.get("reasons") or []],
+            "nodes_not_answering": health.get("missingNodes") or [],
+        }
+
+
+class TelltaleGroupSensor(TelltaleGroupEntity, SensorEntity):
+    """A number about one group."""
+
+    entity_description: TelltaleItemSensorDescription
+
+    def __init__(
+        self,
+        coordinator: TelltaleCoordinator,
+        group: str,
+        description: TelltaleItemSensorDescription,
+    ) -> None:
+        """Set up the sensor."""
+        super().__init__(coordinator, group, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> int | float | None:
+        """The current value."""
+        return self.group_info.get(self.entity_description.field)
+
+
+class TelltaleNodeSensor(TelltaleNodeEntity, SensorEntity):
+    """A number about one node."""
+
+    entity_description: TelltaleItemSensorDescription
+
+    def __init__(
+        self,
+        coordinator: TelltaleCoordinator,
+        node_id: str,
+        description: TelltaleItemSensorDescription,
+    ) -> None:
+        """Set up the sensor."""
+        super().__init__(coordinator, node_id, description.key)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """A node that is down reports nothing."""
+        return super().available and bool(self.node_info.get("up"))
+
+    @property
+    def native_value(self) -> int | float | None:
+        """The current value."""
+        return self.node_info.get(self.entity_description.field)

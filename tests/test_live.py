@@ -1,0 +1,361 @@
+"""The integration against real TelltaleDNS nodes, checked with real DNS queries.
+
+Skipped unless TELLTALE_BIN names a `telltale` binary. It starts a two-node cluster on
+127.0.0.1 in a temporary folder and touches nothing else:
+
+    TELLTALE_BIN=./telltale-x86_64-linux python -m pytest tests/test_live.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from http.cookiejar import CookieJar
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import subprocess
+import threading
+import time
+from typing import Any
+from urllib.error import URLError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+import pytest
+from pytest_socket import enable_socket
+
+from custom_components.telltaledns.const import DOMAIN
+
+from .test_control import call
+from .test_read import value
+
+BINARY = os.environ.get("TELLTALE_BIN")
+pytestmark = pytest.mark.skipif(not BINARY, reason="TELLTALE_BIN isn't set")
+
+UPSTREAM = 15399
+REAL = b"\x5d\xb8\xd8\x22"
+BLOCKED = b"\0\0\0\0"
+KID, OTHER = "127.0.0.2", "127.0.0.1"
+
+SHARED = f"""
+[[upstream]]
+name = "fake"
+url = "udp://127.0.0.1:{UPSTREAM}"
+[[upstream_group]]
+name = "default"
+members = ["fake"]
+"""
+FIRST = """
+[[list]]
+name = "ads"
+rules = ["||ads.example.com^"]
+[[group]]
+name = "kids"
+priority = 10
+networks = ["127.0.0.2/32"]
+"""
+
+
+class Node:
+    """One TelltaleDNS process."""
+
+    def __init__(self, folder: Path, site: str, offset: int, extra: str = "") -> None:
+        """Write its configuration."""
+        self.data = folder / site
+        self.data.mkdir()
+        self.config = folder / f"{site}.toml"
+        self.dns = 15300 + offset
+        self.cluster_port = 18440 + offset
+        self.url = f"http://127.0.0.1:{18050 + offset}"
+        self.process: subprocess.Popen | None = None
+        self.config.write_text(
+            f'config_version = 1\n[node]\ndata_dir = "{self.data}"\n'
+            f'[api]\nlisten = "127.0.0.1:{18050 + offset}"\n'
+            f'[cluster]\nsite = "{site}"\nlisten = "127.0.0.1:{self.cluster_port}"\n'
+            f'[telemetry.metrics]\nlisten = "127.0.0.1:{19150 + offset}"\n'
+            f'[[listen]]\nproto = "udp"\naddr = "127.0.0.1:{self.dns}"\n'
+            f"{SHARED}{extra}"
+        )
+
+    def run(self, *args: str) -> str:
+        """Run a `telltale` command for this node."""
+        return subprocess.run(
+            [BINARY, *args, "--config", str(self.config)],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def start(self) -> None:
+        """Start serving."""
+        log = (self.data / "log").open("a")
+        self.process = subprocess.Popen(
+            [BINARY, "run", "--config", str(self.config)], stdout=log, stderr=log
+        )
+        for _ in range(100):
+            try:
+                build_opener().open(f"{self.url}/readyz", timeout=1).close()
+            except URLError, OSError:
+                time.sleep(0.2)
+            else:
+                return
+        pytest.fail((self.data / "log").read_text()[-2000:])
+
+    def stop(self) -> None:
+        """Stop, as if the machine died."""
+        if self.process:
+            self.process.kill()
+            self.process.wait()
+            self.process = None
+
+
+def serve_upstream(sock: socket.socket) -> None:
+    """Answer every A query with the same address."""
+    while True:
+        try:
+            query, client = sock.recvfrom(4096)
+        except OSError:
+            return
+        end = 12
+        while query[end]:
+            end += query[end] + 1
+        end += 5
+        answer = b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + REAL
+        is_a = query[end - 4 : end - 2] == b"\0\1"
+        sock.sendto(
+            query[:2]
+            + b"\x81\x80\0\1"
+            + (b"\0\1" if is_a else b"\0\0")
+            + b"\0\0\0\0"
+            + query[12:end]
+            + (answer if is_a else b""),
+            client,
+        )
+
+
+def lookup(node: Node, name: str, source: str) -> bytes:
+    """Ask a node for a name's address, as a device at `source`."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((source, 0))
+        sock.settimeout(3)
+        labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+        sock.sendto(
+            secrets.token_bytes(2) + b"\1\0\0\1\0\0\0\0\0\0" + labels + b"\0\0\1\0\1",
+            ("127.0.0.1", node.dns),
+        )
+        return sock.recv(4096)[-4:]
+
+
+@pytest.fixture(scope="module")
+def cluster(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Node, Node, dict[str, str]]]:
+    """Two nodes, and tokens made as a person would."""
+    enable_socket()  # the harness turns sockets off; only 127.0.0.1 is allowed
+    folder = tmp_path_factory.mktemp("telltale")
+    upstream = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    upstream.bind(("127.0.0.1", UPSTREAM))
+    threading.Thread(target=serve_upstream, args=(upstream,), daemon=True).start()
+    first, second = Node(folder, "alpha", 1, FIRST), Node(folder, "beta", 2)
+    try:
+        first.run(
+            *("cluster", "init", "--name", "test", "--site", "alpha"),
+            *("--advertise", f"https://127.0.0.1:{first.cluster_port}"),
+        )
+        first.start()
+        opener = build_opener(HTTPCookieProcessor(CookieJar()))
+
+        def post(path: str, body: dict[str, Any], csrf: str = "") -> dict[str, Any]:
+            request = Request(
+                f"{first.url}/api/v1{path}",
+                json.dumps(body).encode(),
+                {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+            )
+            return json.loads(opener.open(request).read())
+
+        session = post(
+            "/auth/setup",
+            {
+                "setupToken": (first.data / "setup-token").read_text().strip(),
+                "username": "test",
+                "password": secrets.token_hex(12),
+            },
+        )
+        chosen = {"kind": "agent", "ratePerMinute": 1000}
+        read = ["analytics:read", "config:read"]
+        change = ["ops:pause", "ops:maintenance"]
+        change += ["config:write:groups", "config:write:lists"]
+        tokens = {
+            name: post("/tokens", {"name": name, **body}, session["csrfToken"])["token"]
+            for name, body in {
+                "read": {**chosen, "scopes": read},
+                "chosen": {**chosen, "scopes": [*read, *change]},
+                "write": {"scope": "write"},
+            }.items()
+        }
+        join = first.run("cluster", "token", "create", "--ttl", "1h")
+        token = re.search(r"tt_join_\S+", join)
+        assert token
+        second.run("cluster", "join", token[0], "--site", "beta")
+        second.start()
+        time.sleep(4)  # the first sync
+        yield first, second, tokens
+    finally:
+        second.stop()
+        first.stop()
+        upstream.close()
+
+
+async def connect(
+    hass: HomeAssistant, cluster: Any, token: str, *, control: bool = True
+):
+    """Set up through the user interface's own steps."""
+    first, second, tokens = cluster
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"],
+        {
+            "url": first.url,
+            "backup_url": second.url,
+            "token": tokens[token],
+            "verify_ssl": True,
+            "allow_control": control,
+        },
+    )
+    assert "errors" not in result or not result["errors"], result
+    entry = result["result"]
+    if control:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "services": ["tiktok"]}
+        )
+        await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def becomes(node: Node, name: str, source: str, expected: bytes) -> None:
+    """Wait for an answer: rules are compiled in the background."""
+    loop = asyncio.get_running_loop()
+    answer = b""
+    for _ in range(40):
+        answer = await loop.run_in_executor(None, lookup, node, name, source)
+        if answer == expected:
+            return
+        await asyncio.sleep(0.25)
+    pytest.fail(f"{name} for {source} is {answer!r}, not {expected!r}")
+
+
+async def test_read_only(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    for _ in range(3):
+        lookup(cluster[0], "example.org", OTHER)
+    entry = await connect(hass, cluster, "read", control=False)
+    assert value(hass, "sensor.telltaledns_health") in ("healthy", "degraded")
+    assert float(value(hass, "sensor.telltaledns_queries_24_hours")) >= 3
+    for site in ("alpha", "beta"):
+        assert value(hass, f"binary_sensor.node_{site}_serving_dns") == "on"
+    assert not hass.states.async_entity_ids("switch")
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_read_token_cannot_control(
+    hass: HomeAssistant, socket_enabled, cluster
+) -> None:
+    with pytest.raises(AssertionError, match="read_only_token"):
+        await connect(hass, cluster, "read")
+
+
+@pytest.mark.parametrize("token", ["chosen", "write"])
+async def test_control(
+    hass: HomeAssistant, socket_enabled, cluster, token: str
+) -> None:
+    """Every kind of change, seen by devices on both nodes."""
+    first, second, _ = cluster
+    entry = await connect(hass, cluster, token)
+    kids = "switch.group_kids_blocking"
+
+    for node in (first, second):
+        await becomes(node, "ads.example.com", KID, BLOCKED)
+
+    # One group's pause leaves everyone else filtered.
+    await call(hass, "switch.turn_off", kids)
+    assert value(hass, kids) == "off"
+    for node in (first, second):
+        await becomes(node, "ads.example.com", KID, REAL)
+        await becomes(node, "ads.example.com", OTHER, BLOCKED)
+    await call(hass, "switch.turn_on", kids)
+    await becomes(second, "ads.example.com", KID, BLOCKED)
+
+    main = "switch.telltaledns_blocking"
+    await call(hass, "telltaledns.pause_blocking", main, duration={"minutes": 5})
+    assert value(hass, main) == value(hass, kids) == "off"
+    await becomes(second, "ads.example.com", OTHER, REAL)
+    await call(hass, "switch.turn_on", main)
+    await becomes(second, "ads.example.com", OTHER, BLOCKED)
+
+    # A blocked service, for one group. Its networks must survive the change.
+    service = "switch.group_kids_block_tiktok"
+    await call(hass, "switch.turn_on", service)
+    assert value(hass, service) == "on"
+    for node in (first, second):
+        await becomes(node, "tiktok.com", KID, BLOCKED)
+        await becomes(node, "tiktok.com", OTHER, REAL)
+    await call(hass, "switch.turn_off", service)
+    await becomes(second, "tiktok.com", KID, REAL)
+
+    safe = "switch.group_kids_safe_search"
+    youtube = "select.group_kids_youtube_restriction"
+    await call(hass, "switch.turn_on", safe)
+    assert value(hass, youtube) == "strict"
+    for option in ("moderate", "off", "strict"):
+        await call(hass, "select.select_option", youtube, option=option)
+        assert value(hass, youtube) == option
+    await call(hass, "switch.turn_off", safe)
+    assert value(hass, safe) == "off"
+
+    # `default` isn't in the configuration file.
+    await call(hass, "switch.turn_on", "switch.group_default_block_tiktok")
+    await becomes(second, "tiktok.com", OTHER, BLOCKED)
+    await becomes(second, "tiktok.com", KID, REAL)
+    await call(hass, "switch.turn_off", "switch.group_default_block_tiktok")
+
+    ads = "switch.telltaledns_filter_list_ads"
+    await call(hass, "switch.turn_off", ads)
+    await becomes(second, "ads.example.com", OTHER, REAL)
+    await call(hass, "switch.turn_on", ads)
+    await becomes(second, "ads.example.com", OTHER, BLOCKED)
+
+    maintenance = "switch.node_beta_maintenance"
+    await call(
+        hass, "telltaledns.start_maintenance", maintenance, duration={"minutes": 10}
+    )
+    assert value(hass, maintenance) == "on"
+    await call(hass, "switch.turn_off", maintenance)
+    assert value(hass, maintenance) == "off"
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_first_node_dies(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    """The second node still reports, and reports the first as down."""
+    first, _second, _ = cluster
+    entry = await connect(hass, cluster, "read", control=False)
+    first.stop()
+    try:
+        for _ in range(60):
+            await entry.runtime_data.async_refresh()
+            if value(hass, "binary_sensor.node_alpha_serving_dns") == "off":
+                break
+            await asyncio.sleep(0.5)
+        assert value(hass, "binary_sensor.node_alpha_serving_dns") == "off"
+        assert value(hass, "binary_sensor.node_beta_serving_dns") == "on"
+        assert value(hass, "sensor.telltaledns_health") != "healthy"
+        assert hass.states.get("sensor.telltaledns_health").attributes["reasons"]
+    finally:
+        await asyncio.get_running_loop().run_in_executor(None, first.start)
+    await hass.config_entries.async_remove(entry.entry_id)

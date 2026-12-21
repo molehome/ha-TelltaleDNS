@@ -1,0 +1,263 @@
+"""Polls TelltaleDNS for every entity."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .api import (
+    TelltaleAuthError,
+    TelltaleClient,
+    TelltaleError,
+    TelltaleForbiddenError,
+    TelltaleNotFoundError,
+)
+from .const import (
+    CONF_ALLOW_CONTROL,
+    CONF_PAUSE_MINUTES,
+    CONF_SERVICES,
+    DEFAULT_PAUSE_MINUTES,
+    DOMAIN,
+    LOGGER,
+    SCAN_INTERVAL,
+    SLOW_INTERVAL,
+)
+
+type TelltaleConfigEntry = ConfigEntry[TelltaleCoordinator]
+
+LOCAL_NODE = "local"
+MAX_SEEN_ANOMALIES = 5000
+
+
+@dataclass(slots=True)
+class TelltaleData:
+    """One reading. None means the token may not read it, or it isn't there."""
+
+    health: dict[str, Any]
+    summary: dict[str, Any]
+    info: dict[str, Any]
+    blocking: list[dict[str, Any]] | None = None
+    groups: dict[str, dict[str, Any]] | None = None
+    lists: dict[str, dict[str, Any]] | None = None
+    anomalies: list[dict[str, Any]] | None = None
+    # By node ID; empty on a standalone node.
+    nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    updates: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Anomalies first seen in this reading, oldest first.
+    new_anomalies: list[dict[str, Any]] = field(default_factory=list)
+
+    def paused_until(self, group: str | None = None) -> datetime | None:
+        """When blocking is back for everyone, or for one group.
+
+        A pause for everyone also covers each group. With nodes that differ, the
+        latest end counts: until then some queries aren't filtered.
+        """
+        ends = [
+            end
+            for node in self.blocking or []
+            for pause in node.get("pauses") or []
+            if pause.get("group") in (None, group)
+            and (end := dt_util.parse_datetime(pause["until"]))
+        ]
+        return max(ends, default=None)
+
+    def maintenance(self, node_id: str) -> dict[str, Any] | None:
+        """A node's maintenance window, while it has one."""
+        if node_id != LOCAL_NODE:
+            return self.nodes.get(node_id, {}).get("maintenance")
+        windows = self.health.get("maintenance") or []
+        return windows[0] if windows else None
+
+
+class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
+    """Reads everything from one TelltaleDNS node or cluster."""
+
+    config_entry: TelltaleConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: TelltaleConfigEntry,
+        client: TelltaleClient,
+    ) -> None:
+        """Set up the coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=SCAN_INTERVAL,
+        )
+        self.client = client
+        self.allow_control: bool = entry.options.get(CONF_ALLOW_CONTROL, False)
+        self.pause_minutes = int(
+            entry.options.get(CONF_PAUSE_MINUTES, DEFAULT_PAUSE_MINUTES)
+        )
+        self.service_ids: list[str] = entry.options.get(CONF_SERVICES, [])
+        self.service_names: dict[str, str] = {}
+        self.is_admin = False
+        # The device everything else hangs off; set before the platforms load.
+        self.device_id = ""
+        self._slow_due: datetime | None = None
+        # None until the first reading: what is already there isn't new.
+        self._seen_anomalies: dict[str, None] | None = None
+
+    async def _async_setup(self) -> None:
+        """Read what doesn't change while running."""
+        try:
+            self.is_admin = (await self.client.me()).get("role") == "admin"
+            if self.allow_control and self.service_ids:
+                services = await self._optional(self.client.services()) or []
+                self.service_names = {s["id"]: s["name"] for s in services}
+        except TelltaleAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except TelltaleError as err:
+            raise UpdateFailed(str(err)) from err
+
+    @staticmethod
+    async def _optional[T](request: Awaitable[T]) -> T | None:
+        """Allow for a token without the permission, or an older TelltaleDNS."""
+        try:
+            return await request
+        except TelltaleForbiddenError, TelltaleNotFoundError:
+            return None
+
+    async def _async_update_data(self) -> TelltaleData:
+        """Read the current state."""
+        now = dt_util.utcnow()
+        slow = self.data is None or self._slow_due is None or now >= self._slow_due
+        if slow:
+            self.client.prefer_first()
+        client = self.client
+        try:
+            (
+                health,
+                summary,
+                blocking,
+                groups,
+                cluster,
+                anomalies,
+            ) = await asyncio.gather(
+                client.health(),
+                client.summary(),
+                self._optional(client.blocking()),
+                self._optional(client.groups()),
+                self._optional(client.cluster()),
+                self._optional(client.anomalies()),
+            )
+            if slow:
+                info, lists = await asyncio.gather(
+                    client.info(), self._optional(client.lists())
+                )
+        except TelltaleAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except TelltaleError as err:
+            raise UpdateFailed(str(err)) from err
+
+        view = cluster or {}
+        data = TelltaleData(
+            health=health,
+            summary=summary,
+            info=info if slow else self.data.info,
+            blocking=blocking,
+            groups=_by(groups, "name"),
+            lists=_by(lists, "name") if slow else self.data.lists,
+            anomalies=anomalies,
+            nodes=_by(
+                [
+                    n
+                    for n in view.get("nodes") or []
+                    # Short-lived pods come and go; witnesses serve no DNS.
+                    if not n.get("ephemeral") and not n.get("witness")
+                ],
+                "nodeId",
+            )
+            or {},
+        )
+        data.updates = await self._updates(data) if slow else self.data.updates
+        if slow:
+            # Follow an installation closely; otherwise look now and then.
+            self._slow_due = (
+                None
+                if any(is_installing(u) for u in data.updates.values())
+                else now + SLOW_INTERVAL
+            )
+        data.new_anomalies = self._new_anomalies(data.anomalies)
+        return data
+
+    async def _updates(self, data: TelltaleData) -> dict[str, dict[str, Any]]:
+        """Read each node's update state; a node that is down has none."""
+
+        async def read(node_id: str) -> dict[str, Any] | None:
+            try:
+                return await self.client.node_update(node_id)
+            except TelltaleError:
+                return None
+
+        ids = list(data.nodes) or [LOCAL_NODE]
+        results = await asyncio.gather(*(read(i) for i in ids))
+        return {i: r for i, r in zip(ids, results, strict=True) if r}
+
+    @callback
+    def _new_anomalies(
+        self, anomalies: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]]:
+        """Return findings not seen before, oldest first."""
+        if anomalies is None:
+            return []
+        first = self._seen_anomalies is None
+        seen = self._seen_anomalies = self._seen_anomalies or {}
+        new = []
+        for finding in reversed(anomalies):
+            if finding["id"] in seen:
+                continue
+            seen[finding["id"]] = None
+            # `informational` findings are things to see, not anomalies.
+            if not first and not finding.get("informational"):
+                new.append(finding)
+        while len(seen) > MAX_SEEN_ANOMALIES:
+            del seen[next(iter(seen))]
+        return new
+
+    async def async_change(self, request: Awaitable[Any]) -> None:
+        """Make a change, then read the result."""
+        try:
+            await request
+        except TelltaleAuthError as err:
+            self.config_entry.async_start_reauth(self.hass)
+            raise _change_failed(err) from err
+        except TelltaleError as err:
+            raise _change_failed(err) from err
+        self._slow_due = None
+        await self.async_refresh()
+
+
+def _change_failed(err: TelltaleError) -> HomeAssistantError:
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="change_failed",
+        translation_placeholders={"error": str(err)},
+    )
+
+
+def _by(
+    items: list[dict[str, Any]] | None, key: str
+) -> dict[str, dict[str, Any]] | None:
+    """Index items by one of their fields."""
+    return None if items is None else {item[key]: item for item in items}
+
+
+def is_installing(update: dict[str, Any]) -> bool:
+    """Whether a node is installing a version, or about to."""
+    return bool(update.get("pending")) or (
+        (update.get("last") or {}).get("state") == "installing"
+    )

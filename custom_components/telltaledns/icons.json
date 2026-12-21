@@ -1,0 +1,139 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "node_serving": {
+        "default": "mdi:server-network"
+      },
+      "blocking_state": {
+        "default": "mdi:shield-check",
+        "state": {
+          "off": "mdi:shield-off"
+        }
+      },
+      "group_blocking_state": {
+        "default": "mdi:shield-check",
+        "state": {
+          "off": "mdi:shield-off"
+        }
+      }
+    },
+    "button": {
+      "refresh_lists": {
+        "default": "mdi:playlist-check"
+      }
+    },
+    "event": {
+      "anomaly": {
+        "default": "mdi:radar"
+      }
+    },
+    "select": {
+      "group_youtube": {
+        "default": "mdi:youtube"
+      }
+    },
+    "sensor": {
+      "health": {
+        "default": "mdi:heart-pulse",
+        "state": {
+          "degraded": "mdi:alert",
+          "severe": "mdi:alert-octagon"
+        }
+      },
+      "queries": {
+        "default": "mdi:dns"
+      },
+      "blocked": {
+        "default": "mdi:cancel"
+      },
+      "blocked_percent": {
+        "default": "mdi:percent"
+      },
+      "cached": {
+        "default": "mdi:cached"
+      },
+      "cache_hit_percent": {
+        "default": "mdi:cached"
+      },
+      "forwarded": {
+        "default": "mdi:arrow-right-bold"
+      },
+      "nxdomain": {
+        "default": "mdi:help-network"
+      },
+      "servfail": {
+        "default": "mdi:alert-circle"
+      },
+      "active_clients": {
+        "default": "mdi:devices"
+      },
+      "upstream_latency": {
+        "default": "mdi:timer-outline"
+      },
+      "cache_latency": {
+        "default": "mdi:timer-outline"
+      },
+      "filter_names": {
+        "default": "mdi:format-list-bulleted"
+      },
+      "anomalies": {
+        "default": "mdi:radar"
+      },
+      "paused_until": {
+        "default": "mdi:timer-sand"
+      },
+      "group_queries": {
+        "default": "mdi:dns"
+      },
+      "group_blocked": {
+        "default": "mdi:cancel"
+      },
+      "group_devices": {
+        "default": "mdi:devices"
+      },
+      "node_qps": {
+        "default": "mdi:speedometer"
+      },
+      "node_servfail_percent": {
+        "default": "mdi:alert-circle"
+      },
+      "node_upstream_p90": {
+        "default": "mdi:timer-outline"
+      }
+    },
+    "switch": {
+      "blocking": {
+        "default": "mdi:shield-check",
+        "state": {
+          "off": "mdi:shield-off"
+        }
+      },
+      "group_blocking": {
+        "default": "mdi:shield-check",
+        "state": {
+          "off": "mdi:shield-off"
+        }
+      },
+      "group_safe_search": {
+        "default": "mdi:magnify-scan"
+      },
+      "group_service": {
+        "default": "mdi:block-helper"
+      },
+      "list": {
+        "default": "mdi:format-list-checks"
+      },
+      "node_maintenance": {
+        "default": "mdi:wrench-clock"
+      }
+    }
+  },
+  "services": {
+    "pause_blocking": {
+      "service": "mdi:timer-sand"
+    },
+    "start_maintenance": {
+      "service": "mdi:wrench-clock"
+    }
+  }
+}

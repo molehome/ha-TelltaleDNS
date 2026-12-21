@@ -1,0 +1,232 @@
+"""What Home Assistant shows, and what happens when TelltaleDNS is in trouble."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.components.diagnostics import (
+    get_diagnostics_for_config_entry,
+)
+
+from .fake import NODE_A, NODE_B, URL_A, URL_B, finding
+
+
+async def tick(hass: HomeAssistant, freezer, seconds: int = 31) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def value(hass: HomeAssistant, entity_id: str) -> str:
+    state = hass.states.get(entity_id)
+    assert state, f"{entity_id} isn't in {sorted(hass.states.async_entity_ids())}"
+    return state.state
+
+
+async def test_read_only(hass: HomeAssistant, fake, setup) -> None:
+    await setup()
+    assert value(hass, "sensor.telltaledns_health") == "healthy"
+    assert value(hass, "sensor.telltaledns_queries_24_hours") == "1000"
+    assert value(hass, "sensor.telltaledns_blocked_share_24_hours") == "25.0"
+    assert value(hass, "sensor.telltaledns_upstream_latency") == "15.0"
+    assert value(hass, "sensor.telltaledns_blocking_paused_until") == "unknown"
+    assert value(hass, "binary_sensor.telltaledns_blocking") == "on"
+    assert value(hass, "binary_sensor.group_kids_blocking") == "on"
+    assert value(hass, "binary_sensor.node_alpha_serving_dns") == "on"
+    update = hass.states.get("update.node_beta_update")
+    assert update.state == "on"
+    assert update.attributes["supported_features"] == 0
+    # Nothing that changes anything, and nothing was changed.
+    for domain in ("switch", "select", "button"):
+        assert not hass.states.async_entity_ids(domain)
+    assert not fake.writes()
+
+
+async def test_never_reads_the_query_log(hass: HomeAssistant, fake, setup) -> None:
+    await setup(allow_control=True)
+    assert not [c for c in fake.calls if "queries" in c[1]]
+
+
+async def test_health_and_nodes(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup()
+    fake.nodes[NODE_B]["up"] = False
+    fake.health = {
+        "level": "degraded",
+        "reasons": [{"code": "node_down", "node": "beta", "summary": "beta is down"}],
+        "missingNodes": ["beta"],
+    }
+    await tick(hass, freezer)
+    health = hass.states.get("sensor.telltaledns_health")
+    assert health.state == "degraded"
+    assert health.attributes["reasons"] == ["beta is down"]
+    assert health.attributes["nodes_not_answering"] == ["beta"]
+    beta = hass.states.get("binary_sensor.node_beta_serving_dns")
+    assert (beta.state, beta.attributes["reasons"]) == ("off", ["beta is down"])
+    assert (
+        hass.states.get("binary_sensor.node_alpha_serving_dns").attributes["reasons"]
+        == []
+    )
+    assert value(hass, "sensor.node_beta_query_rate") == STATE_UNAVAILABLE
+
+
+async def test_backup_node(hass: HomeAssistant, fake, setup, freezer) -> None:
+    entry = await setup(backup=True)
+    fake.down = {URL_A}
+    fake.nodes[NODE_A]["up"] = False
+    await tick(hass, freezer)
+    assert value(hass, "binary_sensor.node_alpha_serving_dns") == "off"
+    assert entry.runtime_data.client.active_url == URL_B
+    # The first node is used again once it's back.
+    fake.down = set()
+    await tick(hass, freezer, 601)
+    assert entry.runtime_data.client.active_url == URL_A
+
+
+async def test_unreachable_and_back(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup()
+    fake.down = {URL_A}
+    await tick(hass, freezer)
+    assert value(hass, "sensor.telltaledns_health") == STATE_UNAVAILABLE
+    fake.down = set()
+    await tick(hass, freezer)
+    assert value(hass, "sensor.telltaledns_health") == "healthy"
+
+
+async def test_retry_at_start(hass: HomeAssistant, fake, setup) -> None:
+    fake.down = {URL_A}
+    entry = await setup()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_statistics_only_token(hass: HomeAssistant, fake, setup) -> None:
+    """A token without config:read still gives statistics and health."""
+    fake.forbidden = {"/groups", "/lists", "/services", "/config/entries"}
+    entry = await setup(allow_control=True, services=["tiktok"])
+    assert entry.state is ConfigEntryState.LOADED
+    assert value(hass, "sensor.telltaledns_health") == "healthy"
+    assert not [e for e in hass.states.async_entity_ids() if "group_" in e]
+
+
+async def test_older_version(hass: HomeAssistant, fake, setup) -> None:
+    fake.missing = {"/analytics/anomalies", "/blocking", f"/nodes/{NODE_A}/update"}
+    entry = await setup(allow_control=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("switch.telltaledns_blocking") is None
+    assert hass.states.get("event.telltaledns_device_anomaly") is None
+
+
+async def test_standalone(hass: HomeAssistant, fake, setup) -> None:
+    fake.cluster = False
+    entry = await setup(allow_control=True)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert {d.name for d in devices} == {"TelltaleDNS", "Group kids", "Group default"}
+    assert value(hass, "update.telltaledns_update") == "on"
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": "switch.telltaledns_maintenance"},
+        blocking=True,
+    )
+    assert value(hass, "switch.telltaledns_maintenance") == "on"
+
+
+async def test_anomaly_events(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup()
+    event = "event.telltaledns_device_anomaly"
+    # What was there at the start isn't news.
+    assert value(hass, event) == "unknown"
+    seen = []
+    hass.bus.async_listen(
+        "state_changed",
+        lambda e: (
+            seen.append(e.data["new_state"].attributes)
+            if e.data["entity_id"] == event
+            else None
+        ),
+    )
+    fake.anomalies = [
+        finding("c", informational=True),
+        finding("b", kind="brand_new_kind", clientName=None),
+        finding("a"),
+        *fake.anomalies,
+    ]
+    await tick(hass, freezer)
+    await tick(hass, freezer)
+    fired = list(dict.fromkeys((a["event_type"], a["device"]) for a in seen))
+    assert fired == [("beacon", "garden-camera"), ("other", "10.1.1.50")]
+    assert seen[0]["domain"] == "example.net"
+    assert value(hass, "sensor.telltaledns_unacknowledged_anomalies") == "3"
+
+
+async def test_new_and_removed_group(hass: HomeAssistant, fake, setup, freezer) -> None:
+    entry = await setup()
+    groups = fake.definitions["group"]
+    groups["guest"] = {"name": "guest"}
+    del groups["kids"]
+    await tick(hass, freezer)
+    assert value(hass, "binary_sensor.group_guest_blocking") == "on"
+    assert value(hass, "binary_sensor.group_kids_blocking") == STATE_UNAVAILABLE
+
+    from custom_components.telltaledns import async_remove_config_entry_device
+
+    registry = dr.async_get(hass)
+    for name, removable in (("kids", True), ("guest", False)):
+        device = registry.async_get_device_by_identifier(
+            ("telltaledns", f"{entry.entry_id}_group_{name}"), entry.entry_id
+        )
+        assert await async_remove_config_entry_device(hass, entry, device) is removable
+
+
+async def test_nodes_sharing_a_site(hass: HomeAssistant, fake, setup) -> None:
+    fake.nodes[NODE_B]["site"] = "alpha"
+    entry = await setup()
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert {"Node alpha aaaaaa", "Node alpha bbbbbb"} <= {d.name for d in devices}
+
+
+async def test_version_after_upgrade(hass: HomeAssistant, fake, setup, freezer) -> None:
+    entry = await setup()
+    fake.nodes[NODE_B]["version"] = "0.14.0"
+    await tick(hass, freezer)
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        ("telltaledns", f"{entry.entry_id}_node_{NODE_B}"), entry.entry_id
+    )
+    assert device.sw_version == "0.14.0"
+    assert value(hass, "update.node_beta_update") == "off"
+
+
+async def test_private_details_stay_out_of_history(
+    hass: HomeAssistant, fake, setup
+) -> None:
+    await setup()
+    entity = hass.data["entity_components"]["event"].get_entity(
+        "event.telltaledns_device_anomaly"
+    )
+    unrecorded = entity._state_info["unrecorded_attributes"]
+    assert {"device", "address", "domain", "detail"} <= unrecorded
+
+
+async def test_diagnostics(hass: HomeAssistant, hass_client, fake, setup) -> None:
+    entry = await setup(backup=True)
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert result["groups"] == 2
+    assert result["anomalies"] == {"beacon": 1}
+    for secret in ("tt_1", "10.1.1", "example", "garden", "kids", "alpha", "c1"):
+        assert secret not in str(result)
+
+
+async def test_unload_and_switch_mode(hass: HomeAssistant, fake, setup) -> None:
+    entry = await setup(allow_control=True)
+    registry = er.async_get(hass)
+    assert registry.async_get("switch.telltaledns_blocking")
+    hass.config_entries.async_update_entry(entry, options={"allow_control": False})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get("switch.telltaledns_blocking") is None
+    assert value(hass, "binary_sensor.telltaledns_blocking") == "on"
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -1,2 +1,157 @@
-# ha-TelltaleDNS
-TelltaleDNS integration for Home Assistant
+# TelltaleDNS for Home Assistant
+
+See how your DNS is doing, hear about it when a device starts behaving oddly, and control blocking for each group of devices. This connects Home Assistant to [TelltaleDNS](https://github.com/paimonsoror/telltaledns), a self-hosted DNS resolver and ad blocker.
+
+> **Status:** not released yet. It works against TelltaleDNS 0.13.0 and 0.14.0, but expect changes until v0.1.0.
+>
+> This is a community integration. It isn't made by the TelltaleDNS project.
+
+<img src="docs/img/controls.webp" width="640" alt="Two cards in Home Assistant. Left: the TelltaleDNS service with a blocking switch and sensors for active devices, blocked queries, cache hits, health and latency. Right: the group kids, with switches to block Roblox, TikTok and YouTube, a blocking switch, safe search and a YouTube restriction.">
+
+## What you can do with it
+
+- **Pause blocking for just the TV**, for ten minutes, while everyone else stays protected.
+- **Block YouTube on the children's tablets** until homework is done, from any automation or dashboard.
+- **Get told when a camera starts contacting somewhere new**, using TelltaleDNS's own anomaly detection.
+- **Hear about a dead DNS server**, even when it's the one that sends TelltaleDNS's alerts.
+
+## Install
+
+You need Home Assistant 2026.10 or later, and TelltaleDNS 0.13.0 or later.
+
+1. In Home Assistant open **HACS** (or **Marketplace**), then the menu ⋮ → **Custom repositories**.
+2. Add `https://github.com/molehome/ha-TelltaleDNS` with type **Integration**.
+3. Find **TelltaleDNS**, select **Download**, then restart Home Assistant.
+4. Go to **Settings → Devices & services → Add integration → TelltaleDNS**.
+
+To install by hand, copy `custom_components/telltaledns` into your `config/custom_components/` folder and restart.
+
+### The API token
+
+Make one in TelltaleDNS under **Settings → API tokens**.
+
+| You want to | Kind of token | What it can't do |
+| --- | --- | --- |
+| Only look | Chosen permissions: `analytics:read`, `config:read` | Change anything, or read the query log |
+| Look and control | Chosen permissions: those two, plus `ops:pause`, `ops:maintenance`, `config:write:groups`, `config:write:lists` | Pause for more than an hour, refresh lists, or read the query log |
+| Everything except updates | Role: **write** | Install updates. It can read the query log, though this integration never does |
+| Install updates too | Role: **admin** | Nothing: it can do whatever you can. Best avoided |
+
+Home Assistant keeps the token in its own storage, so it's in your backups too. With a plain `http://` address, the token crosses your network unencrypted.
+
+### More than one node
+
+With a cluster, enter one node as the address and another as the **second node**. If the first can't be reached, Home Assistant reads from the second, which reports the first as down. This matters because TelltaleDNS sends its own alerts from the primary only.
+
+## What you get
+
+**Always**
+
+| | |
+| --- | --- |
+| Health | Healthy, degraded or severe, with the reasons |
+| Statistics, last 24 hours | Queries, blocked, cache hits, active devices. More are there but turned off |
+| Latency | Typical time to answer from upstream |
+| Each node | Whether it's serving DNS, its query rate and failures, and its version |
+| Device anomaly | An event for each new finding, with the device, domain and an explanation |
+| Blocking | Whether it's on, for everyone and for each group, and when a pause ends |
+
+**With "Let Home Assistant make changes" turned on**
+
+| | |
+| --- | --- |
+| Blocking | A switch for everyone, and one for each group |
+| Safe search and YouTube restriction | For each group |
+| Block a service | For each group: pick services such as TikTok or Roblox in the options |
+| Filter lists | A switch for each, and a button to refresh them all |
+| Maintenance | A switch for each node |
+| Updates | Installs a new version, on native installs with an admin token. For Docker, pull the new image yourself |
+
+It's off by default. Without it, the integration never sends a change.
+
+## Good to know
+
+- **Blocking can't be turned off for good.** TelltaleDNS always turns it back on, after 24 hours at most. The switch pauses it for the time set in the options (60 minutes unless you change it).
+- **Turning the main blocking switch on ends every pause**, including any for a single group.
+- **Changes to groups and lists are saved in TelltaleDNS and win over its configuration file.** If you manage TelltaleDNS from a file or Git, later edits to that group in the file have no effect until you remove the override in TelltaleDNS.
+- **A blocked service or safe search can take a minute to be noticed**, because devices remember earlier answers.
+- **YouTube restriction needs safe search.** It's unavailable while safe search is off.
+- **Anomalies need a learning period** in TelltaleDNS, 7 days by default. Findings that already existed when Home Assistant started don't trigger the event.
+
+## Privacy
+
+- It connects only to the addresses you enter, never to the internet.
+- It never reads the query log: which device looked up what stays in TelltaleDNS.
+- The anomaly event does name a device and a domain, so that you can use them in an automation. They're kept out of Home Assistant's history. The latest one is stored so the event survives a restart.
+- Diagnostics contain counts and settings only: no names, addresses, domains or token.
+
+## Examples
+
+Your entity names will differ: they follow your group and node names.
+
+A device started doing something new:
+
+```yaml
+alias: DNS anomaly
+triggers:
+  - trigger: state
+    entity_id: event.telltaledns_device_anomaly
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+actions:
+  - action: notify.notify
+    data:
+      title: "Unusual: {{ trigger.to_state.attributes.device }}"
+      message: "{{ trigger.to_state.attributes.detail }}"
+```
+
+DNS needs a look:
+
+```yaml
+alias: DNS health
+triggers:
+  - trigger: state
+    entity_id: sensor.telltaledns_health
+    to:
+      - degraded
+      - severe
+      - unavailable
+    for: "00:05:00"
+actions:
+  - action: notify.notify
+    data:
+      title: "DNS is {{ trigger.to_state.state }}"
+      message: >-
+        {{ trigger.to_state.attributes.get('reasons', [])
+           | join('; ') or 'Home Assistant cannot reach TelltaleDNS.' }}
+```
+
+Ten minutes without blocking, for the TV's group:
+
+```yaml
+alias: Pause blocking on the TV
+sequence:
+  - action: telltaledns.pause_blocking
+    target:
+      entity_id: switch.group_tv_blocking
+    data:
+      duration: "00:10:00"
+```
+
+## Development
+
+```sh
+python -m pip install -r requirements_test.txt
+python -m pytest
+```
+
+The live tests start a real two-node TelltaleDNS cluster on your machine and check every change with DNS queries. They run every day against the newest TelltaleDNS release:
+
+```sh
+python scripts/fetch_telltale.py ./telltale
+TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
+```
+
+[MIT licence](LICENSE). Report security problems [privately](SECURITY.md).

@@ -1,0 +1,28 @@
+pause_blocking:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    duration:
+      required: true
+      example: "00:10:00"
+      selector:
+        duration:
+
+start_maintenance:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    duration:
+      required: false
+      example: "00:30:00"
+      selector:
+        duration:
+    reason:
+      required: false
+      example: "SD card swap"
+      selector:
+        text:

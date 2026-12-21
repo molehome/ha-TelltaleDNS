@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/molehome/ha-TelltaleDNS/security/advisories/new
+    about: Please report security issues privately, not in a public issue.
+  - name: A problem with TelltaleDNS itself
+    url: https://github.com/paimonsoror/telltaledns/issues
+    about: This repository is only for the Home Assistant integration.
