@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
@@ -181,11 +182,66 @@ async def test_new_and_removed_group(hass: HomeAssistant, fake, setup, freezer) 
         assert await async_remove_config_entry_device(hass, entry, device) is removable
 
 
-async def test_nodes_sharing_a_site(hass: HomeAssistant, fake, setup) -> None:
+def node_device_names(hass: HomeAssistant, entry) -> dict[str, str]:
+    """Device names by node ID."""
+    prefix = f"{entry.entry_id}_node_"
+    return {
+        identifier.removeprefix(prefix): device.name
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        for _, identifier in device.identifiers
+        if identifier.startswith(prefix)
+    }
+
+
+@pytest.mark.parametrize(
+    ("backup", "host_names", "expected"),
+    [
+        # Its own name, which only a node with a known address can tell.
+        (True, ("one", "two"), ("Node one", "Node two")),
+        (False, ("one", "two"), ("Node one", "Node alpha bbbbbb")),
+        # A container's ID says nothing: use the address.
+        (True, ("0123456789ab", "two"), ("Node 10.1.1.1", "Node two")),
+        # The same name twice doesn't tell them apart.
+        (True, ("pi", "pi"), ("Node alpha aaaaaa", "Node alpha bbbbbb")),
+    ],
+)
+async def test_nodes_sharing_a_site(
+    hass: HomeAssistant, fake, setup, *, backup, host_names, expected
+) -> None:
     fake.nodes[NODE_B]["site"] = "alpha"
-    entry = await setup()
-    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-    assert {"Node alpha aaaaaa", "Node alpha bbbbbb"} <= {d.name for d in devices}
+    fake.host_names = dict(zip((URL_A, URL_B), host_names, strict=True))
+    entry = await setup(backup=backup)
+    assert node_device_names(hass, entry) == dict(
+        zip((NODE_A, NODE_B), expected, strict=True)
+    )
+
+
+async def test_node_down_at_start_keeps_its_name(
+    hass: HomeAssistant, fake, setup
+) -> None:
+    fake.nodes[NODE_B]["site"] = "alpha"
+    entry = await setup(backup=True)
+    fake.down.add(URL_B)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert node_device_names(hass, entry) == {NODE_A: "Node one", NODE_B: "Node two"}
+
+
+async def test_shared_site_blames_the_right_node(
+    hass: HomeAssistant, fake, setup
+) -> None:
+    fake.nodes[NODE_B] |= {"site": "alpha", "up": False}
+    fake.health = {
+        "level": "degraded",
+        "reasons": [{"code": "node_down", "node": "alpha", "summary": "unreachable"}],
+    }
+    await setup(backup=True)
+    one = hass.states.get("binary_sensor.node_one_serving_dns")
+    two = hass.states.get("binary_sensor.node_two_serving_dns")
+    assert (one.state, one.attributes["reasons"]) == ("on", [])
+    assert (two.state, two.attributes["reasons"]) == ("off", ["unreachable"])
 
 
 async def test_version_after_upgrade(hass: HomeAssistant, fake, setup, freezer) -> None:

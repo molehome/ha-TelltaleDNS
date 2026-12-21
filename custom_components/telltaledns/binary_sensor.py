@@ -17,6 +17,7 @@ from .entity import (
     TelltaleGroupEntity,
     TelltaleNodeEntity,
     add_for_each,
+    shares_label,
 )
 
 PARALLEL_UPDATES = 0
@@ -64,11 +65,11 @@ class TelltaleServing(TelltaleNodeEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """The node's part in the cluster, and anything wrong with it."""
-        names = {
-            self.node_info.get("site"),
-            self.node_info.get("pod"),
-            self._node_id,
-        } - {None}
+        names = {self._node_id}
+        # Reasons name a node by its site or pod. When nodes share that name, don't
+        # blame one that is serving for another that isn't.
+        if not self.is_on or not shares_label(self.coordinator, self._node_id):
+            names |= {self.node_info.get("site"), self.node_info.get("pod")} - {None}
         return {
             "role": self.node_info.get("role"),
             "reasons": [

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to TelltaleDNS",
-        "description": "You need an API token. To only look, make one with the **analytics:read** and **config:read** permissions. To also change things from Home Assistant, make one with the **write** role.",
+        "description": "You need an API token. To only look, make one with the **analytics:read** and **config:read** permissions. To also change things from Home Assistant, also give it the permissions listed in the integration's README, or make one with the **write** role.",
         "data": {
           "url": "Address",
           "backup_url": "Second node (optional)",
@@ -52,7 +52,7 @@
       "invalid_auth": "TelltaleDNS doesn't accept this API token.",
       "invalid_url": "Enter an address such as 192.168.1.2:8053, without a user name or password.",
       "missing_permission": "This API token can't read statistics. It needs the analytics:read permission.",
-      "read_only_token": "This API token can only read. Use one with the write role, or turn off changes."
+      "read_only_token": "This API token can only read. Use one that may make changes, or turn off changes."
     },
     "abort": {
       "already_configured": "This TelltaleDNS node or cluster is already set up.",
@@ -79,15 +79,12 @@
     "error": {
       "cannot_connect": "Can't reach TelltaleDNS.",
       "invalid_auth": "TelltaleDNS doesn't accept the API token.",
-      "read_only_token": "The API token can only read. Add one with the write role first, with Reconfigure."
+      "read_only_token": "The API token can only read. Add one that may make changes first, with Reconfigure."
     }
   },
   "device": {
     "group": {
       "name": "Group {group}"
-    },
-    "node": {
-      "name": "Node {node}"
     }
   },
   "entity": {

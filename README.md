@@ -41,7 +41,7 @@ Home Assistant keeps the token in its own storage, so it's in your backups too. 
 
 ### More than one node
 
-With a cluster, enter one node as the address and another as the **second node**. If the first can't be reached, Home Assistant reads from the second, which reports the first as down. This matters because TelltaleDNS sends its own alerts from the primary only.
+With a cluster, enter one node as the address and another as the **second node**. If the first can't be reached, Home Assistant reads from the second, which reports the first as down. If your nodes share a site name, it also lets Home Assistant tell them apart by their own names. This matters because TelltaleDNS sends its own alerts from the primary only.
 
 ## What you get
 

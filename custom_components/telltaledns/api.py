@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -25,6 +26,9 @@ CONFLICT_RETRIES = 3
 MAX_ACKNOWLEDGE = 1000
 
 type Json = dict[str, Any]
+
+# Docker's default host name says nothing to a person.
+CONTAINER_ID = re.compile(r"[0-9a-f]{12}")
 
 
 class TelltaleError(Exception):
@@ -182,6 +186,27 @@ class TelltaleClient:
     async def info(self) -> Json:
         """Version, cluster membership and update state of the answering node."""
         return await self._get("/system/info")
+
+    async def node_names(self) -> dict[str, str]:
+        """Ask each address which node it is: names to tell nodes apart, by node ID.
+
+        A node goes by its own name, or by its address when that name is only a
+        container's ID. One that can't be reached is left out.
+        """
+        names: dict[str, str] = {}
+        for url in self._urls:
+            node = TelltaleClient(self._session, [url], "")
+            node._headers = self._headers
+            try:
+                info = await node.info()
+            except TelltaleError:
+                continue
+            if node_id := (info.get("cluster") or {}).get("nodeId"):
+                name = info.get("node") or ""
+                if not name or CONTAINER_ID.fullmatch(name):
+                    name = URL(url).host or url
+                names[node_id] = name
+        return names
 
     async def health(self) -> Json:
         """How the deployment is doing, and why."""

@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.const import CONF_URL
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -27,17 +28,46 @@ def current_device_ids(coordinator: TelltaleCoordinator) -> set[tuple[str, str]]
     }
 
 
-def node_name(coordinator: TelltaleCoordinator, node_id: str) -> str:
-    """A node's site or pod name, with its ID if another node shares it."""
+def _label(node: dict[str, Any]) -> str:
+    """What TelltaleDNS calls a node: its pod, else its site, else its ID."""
+    return node.get("pod") or node.get("site") or node["nodeId"]
+
+
+def shares_label(coordinator: TelltaleCoordinator, node_id: str) -> bool:
+    """Whether another node goes by the same pod or site name."""
     nodes = coordinator.data.nodes
+    if node_id not in nodes:
+        return False
+    name = _label(nodes[node_id])
+    return sum(_label(n) == name for n in nodes.values()) > 1
 
-    def label(node: dict[str, Any]) -> str:
-        return node.get("pod") or node.get("site") or node["nodeId"]
 
-    name = label(nodes[node_id])
-    if sum(label(n) == name for n in nodes.values()) > 1:
-        return f"{name} {node_id[:6]}"
-    return name
+def node_name(coordinator: TelltaleCoordinator, node_id: str) -> str:
+    """A name for a node that no other node has.
+
+    That's its site or pod. Nodes that share one go by their own host name, which
+    only the node itself can tell; failing that, part of the ID sets them apart.
+    """
+    label = _label(coordinator.data.nodes[node_id])
+    if not shares_label(coordinator, node_id):
+        return label
+    names = coordinator.node_names
+    own = names.get(node_id)
+    if own and list(names.values()).count(own) == 1:
+        return own
+    return f"{label} {node_id[:6]}"
+
+
+def node_device_name(coordinator: TelltaleCoordinator, node_id: str) -> str:
+    """The node's device name. A node that is down now keeps the name it had."""
+    if shares_label(coordinator, node_id) and node_id not in coordinator.node_names:
+        entry_id = coordinator.config_entry.entry_id
+        device = dr.async_get(coordinator.hass).async_get_device_by_identifier(
+            (DOMAIN, f"{entry_id}_node_{node_id}"), entry_id
+        )
+        if device and device.name:
+            return device.name
+    return f"Node {node_name(coordinator, node_id)}"
 
 
 @callback
@@ -133,8 +163,7 @@ class TelltaleNodeEntity(CoordinatorEntity[TelltaleCoordinator]):
         else:
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, f"{entry_id}_node_{node_id}")},
-                translation_key="node",
-                translation_placeholders={"node": node_name(coordinator, node_id)},
+                name=node_device_name(coordinator, node_id),
                 manufacturer="TelltaleDNS",
                 entry_type=DeviceEntryType.SERVICE,
                 sw_version=coordinator.data.nodes[node_id].get("version"),

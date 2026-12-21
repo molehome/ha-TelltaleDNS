@@ -66,6 +66,9 @@ class FakeTelltale:
         self.forbidden: set[str] = set()
         self.missing: set[str] = set()
         self.down: set[str] = set()
+        # What each node calls itself.
+        self.host_names = {URL_A: "one", URL_B: "two"}
+        self.origin = ""
         self.cluster = True
         self.version = 7
         # Runs once, just before a write is checked: someone else's change.
@@ -135,6 +138,7 @@ class FakeTelltale:
         if method.upper() != "GET":
             assert headers["X-Telltale-Reason"]
         self.calls.append((method.upper(), path, deepcopy(data)))
+        self.origin = origin
         try:
             if not self.token_ok:
                 raise Refused(401, "invalid or expired API token")
@@ -163,11 +167,16 @@ class FakeTelltale:
             case ["system", "info"]:
                 return {
                     "version": "0.13.0",
-                    "node": "vm",
+                    "node": self.host_names[self.origin],
                     "filterNames": 1234,
                     "build": {"install": "container"},
                     "update": self.update,
-                    "cluster": {"clusterId": "c1"} if self.cluster else None,
+                    "cluster": {
+                        "clusterId": "c1",
+                        "nodeId": NODE_A if self.origin == URL_A else NODE_B,
+                    }
+                    if self.cluster
+                    else None,
                 }
             case ["stats", "summary"]:
                 assert query["from"] == "-24h"

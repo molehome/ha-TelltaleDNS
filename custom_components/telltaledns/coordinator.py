@@ -109,6 +109,8 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         self.service_ids: list[str] = entry.options.get(CONF_SERVICES, [])
         self.service_names: dict[str, str] = {}
         self.is_admin = False
+        # What each node calls itself, for those Home Assistant has the address of.
+        self.node_names: dict[str, str] = {}
         # The device everything else hangs off; set before the platforms load.
         self.device_id = ""
         self._slow_due: datetime | None = None
@@ -119,6 +121,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         """Read what doesn't change while running."""
         try:
             self.is_admin = (await self.client.me()).get("role") == "admin"
+            self.node_names = await self.client.node_names()
             if self.allow_control and self.service_ids:
                 services = await self._optional(self.client.services()) or []
                 self.service_names = {s["id"]: s["name"] for s in services}
