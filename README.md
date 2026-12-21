@@ -41,7 +41,9 @@ Home Assistant keeps the token in its own storage, so it's in your backups too. 
 
 ### More than one node
 
-With a cluster, enter one node as the address and another as the **second node**. If the first can't be reached, Home Assistant reads from the second, which reports the first as down. If your nodes share a site name, it also lets Home Assistant tell them apart by their own names. This matters because TelltaleDNS sends its own alerts from the primary only.
+With a cluster, enter one node as the address and another as the **second node**. If the first can't be reached, Home Assistant reads from the second, which reports the first as down. This matters because TelltaleDNS sends its own alerts from the primary only.
+
+Nodes are named after their site. If several share a site, the two whose addresses you entered go by their own host name instead (or their address, if the host name is only a container ID), and any others get part of their node ID.
 
 ## What you get
 
@@ -77,7 +79,8 @@ It's off by default. Without it, the integration never sends a change.
 - **Changes to groups and lists are saved in TelltaleDNS and win over its configuration file.** If you manage TelltaleDNS from a file or Git, later edits to that group in the file have no effect until you remove the override in TelltaleDNS.
 - **A blocked service or safe search can take a minute to be noticed**, because devices remember earlier answers.
 - **YouTube restriction needs safe search.** It's unavailable while safe search is off.
-- **Anomalies need a learning period** in TelltaleDNS, 7 days by default. Findings that already existed when Home Assistant started don't trigger the event.
+- **Most anomalies need a learning period** in TelltaleDNS, 7 days by default. A burst of names that don't exist is reported from the start. Findings that already existed when Home Assistant started don't trigger the event.
+- **Restarting Home Assistant can look like an anomaly.** It may look up the names of many local addresses as it starts, which TelltaleDNS can report as "Looking up many local addresses" from Home Assistant's own address. That's harmless: acknowledge it, or mute that kind for Home Assistant's address in TelltaleDNS.
 
 ## Privacy
 
@@ -135,11 +138,13 @@ python -m pip install -r requirements_test.txt
 python -m pytest
 ```
 
-The live tests start a real two-node TelltaleDNS cluster on your machine and check every change with DNS queries. They run every day against the newest TelltaleDNS release:
+The live tests start a real two-node TelltaleDNS cluster on your machine and check every change with DNS queries. On GitHub they run on every push, and every day against the newest TelltaleDNS release:
 
 ```sh
 python scripts/fetch_telltale.py ./telltale
 TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 ```
+
+Where the work stands and what's left before the first release: [docs/HANDOVER.md](docs/HANDOVER.md).
 
 [MIT licence](LICENSE). Report security problems [privately](SECURITY.md).
