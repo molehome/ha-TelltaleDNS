@@ -5,7 +5,6 @@ habluetooth==7.1.2
 bluetooth-auto-recovery==1.6.4
 # What mobile_app and the integrations it depends on require, for the phone
 # notification tests; pinned as in Home Assistant 2026.10.
-Pillow==12.3.0
 PyNaCl==1.6.2
 PyTurboJPEG==1.8.3
 hassil==3.12.1
