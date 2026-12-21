@@ -29,11 +29,19 @@ class TelltaleAnomaly(TelltaleEntity, EventEntity):
     _attr_event_types = ANOMALY_KINDS
     # These say what a person's device looked up: usable in automations, but not
     # written to the history.
-    _unrecorded_attributes = frozenset({"device", "address", "domain", "detail"})
+    _unrecorded_attributes = frozenset(
+        {"finding_id", "device", "address", "domain", "detail"}
+    )
 
     def __init__(self, coordinator: TelltaleCoordinator) -> None:
         """Set up the event."""
         super().__init__(coordinator, "anomaly")
+
+    async def async_acknowledge_anomalies(
+        self, finding_id: list[str] | None = None, note: str | None = None
+    ) -> None:
+        """Mark anomalies as seen in TelltaleDNS."""
+        await self.coordinator.async_acknowledge(finding_id, note)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -44,6 +52,7 @@ class TelltaleAnomaly(TelltaleEntity, EventEntity):
                 self._trigger_event(
                     kind if kind in ANOMALY_KINDS else "other",
                     {
+                        "finding_id": finding["id"],
                         "device": finding.get("clientName") or finding["client"],
                         "address": finding["client"],
                         "domain": finding.get("domain"),

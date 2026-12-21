@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -62,6 +63,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("reason"): vol.All(cv.string, vol.Length(min=1, max=200)),
         },
         func="async_start_maintenance",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "acknowledge_anomalies",
+        entity_domain=EVENT_DOMAIN,
+        schema={
+            vol.Optional("finding_id"): vol.All(
+                cv.ensure_list, [vol.All(cv.string, vol.Length(min=1))]
+            ),
+            vol.Optional("note"): vol.All(cv.string, vol.Length(min=1, max=200)),
+        },
+        func="async_acknowledge_anomalies",
     )
     return True
 

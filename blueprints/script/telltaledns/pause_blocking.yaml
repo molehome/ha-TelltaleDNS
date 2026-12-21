@@ -1,0 +1,39 @@
+blueprint:
+  name: TelltaleDNS - Pause blocking
+  description: >-
+    Pauses blocking for a while, for everyone or for one group of devices. Put it on a
+    dashboard, or start it by voice. Blocking comes back on by itself.
+  domain: script
+  author: molehome
+  source_url: https://github.com/molehome/ha-TelltaleDNS/blob/main/blueprints/script/telltaledns/pause_blocking.yaml
+  homeassistant:
+    min_version: "2026.10.0"
+  input:
+    blocking:
+      name: Blocking switch
+      description: >-
+        A TelltaleDNS switch called Blocking: the main one for everyone, or a group's.
+        Needs "Let Home Assistant make changes" turned on in the TelltaleDNS options.
+      selector:
+        entity:
+          filter:
+            - integration: telltaledns
+              domain: switch
+    duration:
+      name: How long
+      description: >-
+        At most 24 hours, or 60 minutes with a token that has chosen permissions.
+      default:
+        minutes: 10
+      selector:
+        duration:
+
+mode: restart
+icon: mdi:shield-off
+
+sequence:
+  - action: telltaledns.pause_blocking
+    target:
+      entity_id: !input blocking
+    data:
+      duration: !input duration

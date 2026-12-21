@@ -22,6 +22,7 @@ READ_TIMEOUT = ClientTimeout(total=20, connect=5)
 # Refreshing a list downloads it; a change on a replica goes through the primary.
 WRITE_TIMEOUT = ClientTimeout(total=60, connect=5)
 CONFLICT_RETRIES = 3
+MAX_ACKNOWLEDGE = 1000
 
 type Json = dict[str, Any]
 
@@ -257,6 +258,14 @@ class TelltaleClient:
     async def refresh_list(self, name: str) -> Json:
         """Download one filter list now."""
         return await self._request("POST", f"/lists/{quote(name, safe='')}/refresh")
+
+    async def acknowledge(self, ids: list[str], note: str | None = None) -> None:
+        """Mark anomalies as seen."""
+        for start in range(0, len(ids), MAX_ACKNOWLEDGE):
+            body: Json = {"ids": ids[start : start + MAX_ACKNOWLEDGE]}
+            if note:
+                body["note"] = note
+            await self._request("POST", "/analytics/anomalies/acknowledge", body=body)
 
     async def edit_group(
         self, name: str, edit: Callable[[Json], None], *, priority: int | None = None

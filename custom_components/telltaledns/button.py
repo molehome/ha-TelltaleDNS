@@ -1,4 +1,4 @@
-"""Button: download the filter lists now."""
+"""Buttons: download the filter lists now, and mark anomalies as seen."""
 
 from __future__ import annotations
 
@@ -19,9 +19,24 @@ async def async_setup_entry(
     entry: TelltaleConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the button."""
-    if entry.runtime_data.data.lists is not None:
-        async_add_entities([TelltaleRefreshLists(entry.runtime_data)])
+    """Set up the buttons."""
+    coordinator = entry.runtime_data
+    if coordinator.data.lists is not None:
+        async_add_entities([TelltaleRefreshLists(coordinator)])
+    if coordinator.data.anomalies is not None:
+        async_add_entities([TelltaleAcknowledge(coordinator)])
+
+
+class TelltaleAcknowledge(TelltaleEntity, ButtonEntity):
+    """Marks every waiting anomaly as seen."""
+
+    def __init__(self, coordinator: TelltaleCoordinator) -> None:
+        """Set up the button."""
+        super().__init__(coordinator, "acknowledge_anomalies")
+
+    async def async_press(self) -> None:
+        """Acknowledge them."""
+        await self.coordinator.async_acknowledge()
 
 
 class TelltaleRefreshLists(TelltaleEntity, ButtonEntity):

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from http.cookiejar import CookieJar
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -20,12 +21,13 @@ import socket
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, ClassVar
 from urllib.error import URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_socket import enable_socket
 
@@ -38,6 +40,7 @@ BINARY = os.environ.get("TELLTALE_BIN")
 pytestmark = pytest.mark.skipif(not BINARY, reason="TELLTALE_BIN isn't set")
 
 UPSTREAM = 15399
+WEB = 15398
 REAL = b"\x5d\xb8\xd8\x22"
 BLOCKED = b"\0\0\0\0"
 KID, OTHER = "127.0.0.2", "127.0.0.1"
@@ -54,11 +57,31 @@ FIRST = """
 [[list]]
 name = "ads"
 rules = ["||ads.example.com^"]
+[[list]]
+name = "web"
+url = "http://127.0.0.1:15398/list.txt"
 [[group]]
 name = "kids"
 priority = 10
 networks = ["127.0.0.2/32"]
 """
+
+
+class WebList(BaseHTTPRequestHandler):
+    """A filter list on the web."""
+
+    names: ClassVar[list[str]] = ["first.example.net"]
+
+    def do_GET(self) -> None:
+        """Send the list as it is now."""
+        body = "".join(f"||{name}^\n" for name in self.names).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: Any) -> None:
+        """Keep quiet."""
 
 
 class Node:
@@ -126,6 +149,10 @@ def serve_upstream(sock: socket.socket) -> None:
             end += query[end] + 1
         end += 5
         answer = b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + REAL
+        # `*.nosuch.org` doesn't exist; everything else does.
+        if b"\x06nosuch\x03org\0" in query:
+            sock.sendto(query[:2] + b"\x81\x83\0\1" + b"\0" * 6 + query[12:end], client)
+            continue
         is_a = query[end - 4 : end - 2] == b"\0\1"
         sock.sendto(
             query[:2]
@@ -161,6 +188,8 @@ def cluster(
     upstream = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     upstream.bind(("127.0.0.1", UPSTREAM))
     threading.Thread(target=serve_upstream, args=(upstream,), daemon=True).start()
+    web = ThreadingHTTPServer(("127.0.0.1", WEB), WebList)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
     first, second = Node(folder, "alpha", 1, FIRST), Node(folder, "beta", 2)
     try:
         first.run(
@@ -188,7 +217,7 @@ def cluster(
         )
         chosen = {"kind": "agent", "ratePerMinute": 1000}
         read = ["analytics:read", "config:read"]
-        change = ["ops:pause", "ops:maintenance"]
+        change = ["ops:pause", "ops:maintenance", "ops:anomalies"]
         change += ["config:write:groups", "config:write:lists"]
         tokens = {
             name: post("/tokens", {"name": name, **body}, session["csrfToken"])["token"]
@@ -209,6 +238,8 @@ def cluster(
         second.stop()
         first.stop()
         upstream.close()
+        web.shutdown()
+        web.server_close()
 
 
 async def connect(
@@ -338,6 +369,68 @@ async def test_control(
     assert value(hass, maintenance) == "on"
     await call(hass, "switch.turn_off", maintenance)
     assert value(hass, maintenance) == "off"
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_refresh_lists(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    """The button downloads a list that changed on the web."""
+    second = cluster[1]
+    entry = await connect(hass, cluster, "write")
+    button = "button.telltaledns_refresh_filter_lists"
+    await becomes(second, "first.example.net", OTHER, BLOCKED)
+    await becomes(second, "second.example.net", OTHER, REAL)
+    WebList.names.append("second.example.net")
+    await call(hass, "button.press", button)
+    await becomes(second, "second.example.net", OTHER, BLOCKED)
+    # TelltaleDNS allows one refresh of a list every 10 seconds, and says so.
+    with pytest.raises(HomeAssistantError, match="TelltaleDNS didn't make the change"):
+        await call(hass, "button.press", button)
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_refresh_needs_a_role(
+    hass: HomeAssistant, socket_enabled, cluster
+) -> None:
+    entry = await connect(hass, cluster, "chosen")
+    with pytest.raises(HomeAssistantError, match="agent tokens can't use"):
+        await call(hass, "button.press", "button.telltaledns_refresh_filter_lists")
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_anomaly(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    """A real finding: a device asks for many names that don't exist."""
+    first = cluster[0]
+    entry = await connect(hass, cluster, "chosen")
+    event = "event.telltaledns_device_anomaly"
+    count = "sensor.telltaledns_unacknowledged_anomalies"
+    assert value(hass, event) == "unknown"
+    for number in range(90):
+        lookup(first, f"name{number}.nosuch.org", KID)
+    for _ in range(100):
+        await entry.runtime_data.async_refresh()
+        if value(hass, event) != "unknown":
+            break
+        # A minute is judged once the device asks something in a later one.
+        lookup(first, "example.org", KID)
+        await asyncio.sleep(2)
+    found = hass.states.get(event).attributes
+    assert found["event_type"] == "nxdomain_storm"
+    assert found["address"].startswith(KID)
+    assert found["detail"]
+    assert value(hass, count) == "1"
+    await call(
+        hass,
+        "telltaledns.acknowledge_anomalies",
+        event,
+        finding_id=found["finding_id"],
+        note="A test",
+    )
+    for _ in range(20):
+        await entry.runtime_data.async_refresh()
+        if value(hass, count) == "0":
+            break
+        await asyncio.sleep(0.5)
+    assert value(hass, count) == "0"
     await hass.config_entries.async_remove(entry.entry_id)
 
 

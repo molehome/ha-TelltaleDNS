@@ -20,6 +20,9 @@
     "button": {
       "refresh_lists": {
         "default": "mdi:playlist-check"
+      },
+      "acknowledge_anomalies": {
+        "default": "mdi:check-all"
       }
     },
     "event": {
@@ -134,6 +137,9 @@
     },
     "start_maintenance": {
       "service": "mdi:wrench-clock"
+    },
+    "acknowledge_anomalies": {
+      "service": "mdi:check-all"
     }
   }
 }

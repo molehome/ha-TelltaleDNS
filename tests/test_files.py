@@ -52,9 +52,13 @@ async def test_readme_examples_are_valid(hass: HomeAssistant) -> None:
     ]
     automations = [e for e in examples if "triggers" in e]
     scripts = {f"example_{i}": e for i, e in enumerate(examples) if "sequence" in e}
-    assert (len(automations), len(scripts)) == (2, 1)
+    assert (len(automations), len(scripts)) == (1, 0)
     assert await async_setup_component(hass, "automation", {"automation": automations})
     assert await async_setup_component(hass, "script", {"script": scripts})
     states = hass.states.async_all(("automation", "script"))
     assert [s.state for s in states if s.state == "unavailable"] == []
-    assert len(states) == 3
+    assert len(states) == 1
+    # Stops the clock triggers.
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "all"}, blocking=True
+    )

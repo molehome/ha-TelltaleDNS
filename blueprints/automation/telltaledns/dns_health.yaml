@@ -1,0 +1,83 @@
+blueprint:
+  name: TelltaleDNS - DNS needs a look
+  description: >-
+    Tells you when TelltaleDNS isn't healthy, with the reasons, or when Home Assistant
+    can't reach it, and again once it's back to normal.
+  domain: automation
+  author: molehome
+  source_url: https://github.com/molehome/ha-TelltaleDNS/blob/main/blueprints/automation/telltaledns/dns_health.yaml
+  homeassistant:
+    min_version: "2026.10.0"
+  input:
+    health:
+      name: Health sensor
+      description: The TelltaleDNS sensor called Health.
+      selector:
+        entity:
+          filter:
+            - integration: telltaledns
+              domain: sensor
+              device_class: enum
+    notify_target:
+      name: Who to tell
+      selector:
+        target:
+          entity:
+            domain: notify
+    wait:
+      name: Wait before telling
+      description: Keeps short blips, such as a restart, quiet.
+      default:
+        minutes: 5
+      selector:
+        duration:
+    recovered:
+      name: Also tell when it's healthy again
+      default: true
+      selector:
+        boolean:
+
+mode: queued
+
+triggers:
+  - trigger: state
+    id: trouble
+    entity_id: !input health
+    to:
+      - degraded
+      - severe
+      - unavailable
+    for: !input wait
+  - trigger: state
+    id: recovered
+    entity_id: !input health
+    to: healthy
+    for: !input wait
+    enabled: !input recovered
+
+conditions:
+  # Healthy after a blip that was never reported isn't news.
+  - or:
+      - condition: trigger
+        id: trouble
+      - "{{ trigger.id == 'recovered' and trigger.from_state is not none
+            and this.attributes.last_triggered is not none
+            and this.attributes.last_triggered >= trigger.from_state.last_changed }}"
+
+actions:
+  - action: notify.send_message
+    target: !input notify_target
+    data:
+      title: >-
+        {% if trigger.id == 'recovered' %}DNS is healthy again
+        {%- elif trigger.to_state.state == 'unavailable' %}Can't reach TelltaleDNS
+        {%- elif trigger.to_state.state == 'severe' %}DNS is failing
+        {%- else %}DNS needs a look{% endif %}
+      message: >-
+        {% set reasons = trigger.to_state.attributes.get('reasons') or [] %}
+        {% if trigger.id == 'recovered' %}TelltaleDNS reports no problems.
+        {%- elif trigger.to_state.state == 'unavailable' -%}
+          Home Assistant gets no answer from any TelltaleDNS node it knows.
+        {%- else -%}
+          {{ reasons | join('; ') or 'Open TelltaleDNS for details.' }}
+        {%- endif %}

@@ -16,7 +16,7 @@
           "backup_url": "Another node of the same cluster. Home Assistant uses it when the first can't be reached, so you still hear about it when that node dies.",
           "token": "In TelltaleDNS: Settings → API tokens.",
           "verify_ssl": "Turn this off only if TelltaleDNS uses a certificate you made yourself.",
-          "allow_control": "Adds switches for blocking, safe search, services, filter lists and maintenance. You can change this later."
+          "allow_control": "Adds controls for blocking, safe search, services, filter lists, anomalies and maintenance. You can change this later."
         }
       },
       "reconfigure": {
@@ -125,6 +125,9 @@
     "button": {
       "refresh_lists": {
         "name": "Refresh filter lists"
+      },
+      "acknowledge_anomalies": {
+        "name": "Acknowledge anomalies"
       }
     },
     "event": {
@@ -157,6 +160,9 @@
           },
           "started": {
             "name": "Started"
+          },
+          "finding_id": {
+            "name": "Finding ID"
           }
         }
       }
@@ -312,6 +318,9 @@
     },
     "paused_for_everyone": {
       "message": "Blocking is paused for everyone. Turn on the main blocking switch instead."
+    },
+    "control_not_allowed": {
+      "message": "Turn on \"Let Home Assistant make changes\" in the TelltaleDNS options first."
     }
   },
   "services": {
@@ -336,6 +345,20 @@
         "reason": {
           "name": "Reason",
           "description": "Shown in TelltaleDNS and its audit log."
+        }
+      }
+    },
+    "acknowledge_anomalies": {
+      "name": "Acknowledge anomalies",
+      "description": "Marks device anomalies as seen in TelltaleDNS.",
+      "fields": {
+        "finding_id": {
+          "name": "Finding ID",
+          "description": "One or more findings, from the event's finding_id. Left out, every waiting anomaly is acknowledged."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why, for example \"the TV's monthly update\". Shown with the finding in TelltaleDNS."
         }
       }
     }

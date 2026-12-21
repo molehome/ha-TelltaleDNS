@@ -20,6 +20,7 @@ from yarl import URL
 
 URL_A = "http://10.1.1.1:8053"
 URL_B = "http://10.1.1.2:8053"
+PUSH_URL = "https://push.example.com"
 NODE_A = "aaaaaaaaaaaaaaaa"
 NODE_B = "bbbbbbbbbbbbbbbb"
 
@@ -69,6 +70,7 @@ class FakeTelltale:
         self.version = 7
         # Runs once, just before a write is checked: someone else's change.
         self.meanwhile: Any = None
+        self.pushes: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str, Any]] = []
         self.pauses: list[dict[str, Any]] = []
         self.health: dict[str, Any] = {"level": "healthy", "reasons": []}
@@ -120,6 +122,11 @@ class FakeTelltale:
         """Answer one request."""
         origin = str(url.origin())
         path = url.path.removeprefix("/api/v1")
+        if origin == PUSH_URL:
+            self.pushes.append(deepcopy(data))
+            return AiohttpClientMockResponse(
+                method, url, status=HTTPStatus.CREATED, json={}
+            )
         if origin in self.down:
             raise ClientConnectorError(Mock(), OSError())
         # The mocker logs a request, headers included, before asking for the answer.
@@ -269,6 +276,11 @@ class FakeTelltale:
                     {"group": data.get("group"), "until": end.isoformat()}
                 )
                 return {"items": []}
+            case ["analytics", "anomalies", "acknowledge"]:
+                self.anomalies = [
+                    a for a in self.anomalies if a["id"] not in data["ids"]
+                ]
+                return {"acknowledged": len(data["ids"])}
             case ["blocking", "resume"]:
                 self.pauses = [
                     p

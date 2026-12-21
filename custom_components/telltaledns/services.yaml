@@ -26,3 +26,20 @@ start_maintenance:
       example: "SD card swap"
       selector:
         text:
+
+acknowledge_anomalies:
+  target:
+    entity:
+      integration: telltaledns
+      domain: event
+  fields:
+    finding_id:
+      required: false
+      selector:
+        text:
+          multiple: true
+    note:
+      required: false
+      example: "The TV's monthly update"
+      selector:
+        text:

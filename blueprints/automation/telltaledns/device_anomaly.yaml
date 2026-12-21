@@ -1,0 +1,118 @@
+blueprint:
+  name: TelltaleDNS - Unusual device
+  description: >-
+    Sends a phone notification when TelltaleDNS notices a device behaving unusually,
+    such as a camera checking in with a domain it never used before. The notification
+    names the device and the domain, and travels through Apple's or Google's push
+    service like any other.
+  domain: automation
+  author: molehome
+  source_url: https://github.com/molehome/ha-TelltaleDNS/blob/main/blueprints/automation/telltaledns/device_anomaly.yaml
+  homeassistant:
+    min_version: "2026.10.0"
+  input:
+    anomaly:
+      name: Device anomaly event
+      selector:
+        entity:
+          filter:
+            - integration: telltaledns
+              domain: event
+    phone:
+      name: Phone
+      description: A phone or tablet with the Home Assistant app.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    kinds:
+      name: Tell me about
+      description: Leave out the kinds you don't find useful.
+      default:
+        - rate_spike
+        - domain_volume
+        - drift
+        - beacon
+        - nxdomain_storm
+        - dga
+        - reverse_sweep
+        - other
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Unusually many queries
+              value: rate_spike
+            - label: Unusually many queries to one domain
+              value: domain_volume
+            - label: New domains for this device
+              value: drift
+            - label: Regular check-ins to one domain
+              value: beacon
+            - label: Many names that don't exist
+              value: nxdomain_storm
+            - label: Random-looking names
+              value: dga
+            - label: Looking up many local addresses
+              value: reverse_sweep
+            - label: Anything else
+              value: other
+    acknowledge:
+      name: Show an Acknowledge button
+      description: >-
+        Marks the finding as seen in TelltaleDNS. Needs "Let Home Assistant make
+        changes" turned on in the TelltaleDNS options.
+      default: false
+      selector:
+        boolean:
+
+mode: queued
+max: 20
+
+variables:
+  acknowledge: !input acknowledge
+  prefix: TELLTALEDNS_ACK_
+
+triggers:
+  - trigger: event.received
+    id: anomaly
+    target:
+      entity_id: !input anomaly
+    options:
+      event_type: !input kinds
+  # A tap arrives as a new event, so the button still works after a restart.
+  - trigger: event
+    id: tap
+    event_type: mobile_app_notification_action
+
+conditions:
+  - or:
+      - condition: trigger
+        id: anomaly
+      - "{{ trigger.id == 'tap' and acknowledge
+            and trigger.event.data.get('action', '').startswith(prefix) }}"
+
+actions:
+  - if:
+      - condition: trigger
+        id: tap
+    then:
+      - action: telltaledns.acknowledge_anomalies
+        target:
+          entity_id: !input anomaly
+        data:
+          finding_id: "{{ trigger.event.data.action[prefix | length:] }}"
+    else:
+      - variables:
+          finding: "{{ trigger.to_state.attributes }}"
+      - device_id: !input phone
+        domain: mobile_app
+        type: notify
+        title: "Unusual: {{ finding.device }}"
+        message: "{{ finding.detail }}"
+        data:
+          group: telltaledns
+          tag: "telltaledns-{{ finding.finding_id }}"
+          actions: >-
+            {{ [{'action': prefix ~ finding.finding_id, 'title': 'Acknowledge'}]
+               if acknowledge else [] }}

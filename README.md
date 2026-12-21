@@ -33,7 +33,7 @@ Make one in TelltaleDNS under **Settings → API tokens**.
 | You want to | Kind of token | What it can't do |
 | --- | --- | --- |
 | Only look | Chosen permissions: `analytics:read`, `config:read` | Change anything, or read the query log |
-| Look and control | Chosen permissions: those two, plus `ops:pause`, `ops:maintenance`, `config:write:groups`, `config:write:lists` | Pause for more than an hour, refresh lists, or read the query log |
+| Look and control | Chosen permissions: those two, plus `ops:pause`, `ops:maintenance`, `ops:anomalies`, `config:write:groups`, `config:write:lists` | Pause for more than an hour, refresh lists, or read the query log |
 | Everything except updates | Role: **write** | Install updates. It can read the query log, though this integration never does |
 | Install updates too | Role: **admin** | Nothing: it can do whatever you can. Best avoided |
 
@@ -64,6 +64,7 @@ With a cluster, enter one node as the address and another as the **second node**
 | Safe search and YouTube restriction | For each group |
 | Block a service | For each group: pick services such as TikTok or Roblox in the options |
 | Filter lists | A switch for each, and a button to refresh them all |
+| Anomalies | Acknowledge one or all of them, so TelltaleDNS stops counting them |
 | Maintenance | A switch for each node |
 | Updates | Installs a new version, on native installs with an admin token. For Docker, pull the new image yourself |
 
@@ -82,63 +83,50 @@ It's off by default. Without it, the integration never sends a change.
 
 - It connects only to the addresses you enter, never to the internet.
 - It never reads the query log: which device looked up what stays in TelltaleDNS.
-- The anomaly event does name a device and a domain, so that you can use them in an automation. They're kept out of Home Assistant's history. The latest one is stored so the event survives a restart.
+- The anomaly event does name a device and a domain, so that you can use them in an automation. They're kept out of Home Assistant's history, though an automation's trace shows them. The latest one is stored so the event survives a restart.
 - Diagnostics contain counts and settings only: no names, addresses, domains or token.
 
-## Examples
+## Ready-made automations
+
+Import one, pick your entities, and save. No YAML needed.
+
+| Blueprint | What it does | |
+| --- | --- | --- |
+| Unusual device | A phone notification when a device behaves unusually, with an optional **Acknowledge** button | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftelltaledns%2Fdevice_anomaly.yaml) |
+| DNS needs a look | Tells you when TelltaleDNS isn't healthy or can't be reached, and when it's back | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftelltaledns%2Fdns_health.yaml) |
+| Pause blocking | A script that pauses blocking for ten minutes, or as long as you like, for everyone or one group | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftelltaledns%2Fpause_blocking.yaml) |
+
+The first one sends the device and domain through Apple's or Google's push service, as every Home Assistant phone notification does.
+
+## Actions
+
+| Action | Use it on | |
+| --- | --- | --- |
+| `telltaledns.pause_blocking` | A blocking switch | For a set time |
+| `telltaledns.acknowledge_anomalies` | The device anomaly event | Some findings, or all of them, with an optional note |
+| `telltaledns.start_maintenance` | A maintenance switch | For a set time, with an optional reason |
+
+For example, block YouTube for the group `kids` on school nights:
+
+```yaml
+alias: Homework time
+triggers:
+  - trigger: time
+    at: "16:00:00"
+    id: "on"
+  - trigger: time
+    at: "18:00:00"
+    id: "off"
+conditions:
+  - condition: time
+    weekday: [mon, tue, wed, thu]
+actions:
+  - action: "switch.turn_{{ trigger.id }}"
+    target:
+      entity_id: switch.group_kids_block_youtube
+```
 
 Your entity names will differ: they follow your group and node names.
-
-A device started doing something new:
-
-```yaml
-alias: DNS anomaly
-triggers:
-  - trigger: state
-    entity_id: event.telltaledns_device_anomaly
-    not_from: unavailable
-    not_to:
-      - unavailable
-      - unknown
-actions:
-  - action: notify.notify
-    data:
-      title: "Unusual: {{ trigger.to_state.attributes.device }}"
-      message: "{{ trigger.to_state.attributes.detail }}"
-```
-
-DNS needs a look:
-
-```yaml
-alias: DNS health
-triggers:
-  - trigger: state
-    entity_id: sensor.telltaledns_health
-    to:
-      - degraded
-      - severe
-      - unavailable
-    for: "00:05:00"
-actions:
-  - action: notify.notify
-    data:
-      title: "DNS is {{ trigger.to_state.state }}"
-      message: >-
-        {{ trigger.to_state.attributes.get('reasons', [])
-           | join('; ') or 'Home Assistant cannot reach TelltaleDNS.' }}
-```
-
-Ten minutes without blocking, for the TV's group:
-
-```yaml
-alias: Pause blocking on the TV
-sequence:
-  - action: telltaledns.pause_blocking
-    target:
-      entity_id: switch.group_tv_blocking
-    data:
-      duration: "00:10:00"
-```
 
 ## Development
 

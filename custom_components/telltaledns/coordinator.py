@@ -10,7 +10,11 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -227,6 +231,19 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         while len(seen) > MAX_SEEN_ANOMALIES:
             del seen[next(iter(seen))]
         return new
+
+    async def async_acknowledge(
+        self, ids: list[str] | None = None, note: str | None = None
+    ) -> None:
+        """Mark the given anomalies, or every one that is waiting, as seen."""
+        if not self.allow_control:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="control_not_allowed"
+            )
+        if ids is None:
+            ids = [a["id"] for a in (self.data.anomalies if self.data else None) or []]
+        if ids:
+            await self.async_change(self.client.acknowledge(ids, note))
 
     async def async_change(self, request: Awaitable[Any]) -> None:
         """Make a change, then read the result."""
