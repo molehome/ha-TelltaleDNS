@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.components.diagnostics import (
@@ -141,14 +141,13 @@ async def test_anomaly_events(hass: HomeAssistant, fake, setup, freezer) -> None
     # What was there at the start isn't news.
     assert value(hass, event) == "unknown"
     seen = []
-    hass.bus.async_listen(
-        "state_changed",
-        lambda e: (
-            seen.append(e.data["new_state"].attributes)
-            if e.data["entity_id"] == event
-            else None
-        ),
-    )
+
+    @callback  # in the event loop, so that the order is the order of firing
+    def remember(change: Event) -> None:
+        if change.data["entity_id"] == event:
+            seen.append(change.data["new_state"].attributes)
+
+    hass.bus.async_listen("state_changed", remember)
     fake.anomalies = [
         finding("c", informational=True),
         finding("b", kind="brand_new_kind", clientName=None),
