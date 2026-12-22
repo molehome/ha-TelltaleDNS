@@ -87,6 +87,14 @@ class FakeTelltale:
         }
         self.maintenance: dict[str, dict[str, Any]] = {}
         self.refresh_ok = True
+        self.top = {
+            "clients": [
+                {"key": "10.1.1.50", "name": "garden-camera", "count": 90},
+                {"key": "10.1.1.51", "count": 10},
+            ],
+            "domains": [{"key": "example.net", "count": 60}],
+            "blocked": [],
+        }
         self.definitions: dict[str, dict[str, dict[str, Any]]] = {
             "group": {
                 "kids": {
@@ -154,7 +162,7 @@ class FakeTelltale:
             method, url, status=status, text=json.dumps(body)
         )
 
-    def get(self, path: str, query: Any, data: Any, headers: Any) -> Any:  # noqa: PLR0911
+    def get(self, path: str, query: Any, data: Any, headers: Any) -> Any:  # noqa: PLR0911, PLR0912
         """Reads."""
         match path.strip("/").split("/"):
             case ["auth", "me"]:
@@ -196,6 +204,9 @@ class FakeTelltale:
                         {"key": "upstream/doh", "count": 10, "p50Ms": 30.0},
                     ],
                 }
+            case ["stats", "top"]:
+                assert (query["from"], query["limit"]) == ("-24h", "10")
+                return {"items": self.top[query["kind"]]}
             case ["blocking"]:
                 return {"items": [{"node": "alpha", "pauses": self.pauses}]}
             case ["groups"]:
@@ -273,7 +284,7 @@ class FakeTelltale:
             for name, d in groups.items()
         ]
 
-    def post(self, path: str, query: Any, data: Any, headers: Any) -> Any:
+    def post(self, path: str, query: Any, data: Any, headers: Any) -> Any:  # noqa: PLR0911
         """Actions."""
         match path.strip("/").split("/"):
             case ["blocking", "pause"]:
@@ -303,6 +314,12 @@ class FakeTelltale:
                     "reason": data["reason"],
                 }
                 return {"active": True}
+            case ["nodes", node, "drill"]:
+                self.maintenance[node] = {
+                    "until": "2026-12-21T23:00:00Z",
+                    "reason": f"failover drill: {data['reason']}",
+                }
+                return {"node": node, "handover": "declined"}
             case ["nodes", node, "update"]:
                 self.install["pending"] = {"to": data["to"]}
                 return {"node": node, "state": "requested"}
@@ -311,7 +328,7 @@ class FakeTelltale:
         raise Refused(404, f"no API route `{path}`")
 
     def delete(self, path: str, query: Any, data: Any, headers: Any) -> Any:
-        """End maintenance."""
+        """End maintenance, or a drill."""
         del self.maintenance[path.split("/")[2]]
         return {"active": False}
 

@@ -24,8 +24,11 @@ from .const import (
     CONF_BACKUP_URL,
     CONTROL_PLATFORMS,
     DOMAIN,
+    MAX_DRILL_SECONDS,
     MAX_PAUSE_MINUTES,
+    MIN_DRILL_SECONDS,
     READ_PLATFORMS,
+    TOP_LISTS,
 )
 from .coordinator import TelltaleConfigEntry, TelltaleCoordinator
 from .entity import current_device_ids
@@ -63,6 +66,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("reason"): vol.All(cv.string, vol.Length(min=1, max=200)),
         },
         func="async_start_maintenance",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "start_drill",
+        entity_domain=SWITCH_DOMAIN,
+        schema={
+            vol.Optional("duration"): vol.All(
+                cv.positive_time_period,
+                vol.Range(
+                    min=timedelta(seconds=MIN_DRILL_SECONDS),
+                    max=timedelta(seconds=MAX_DRILL_SECONDS),
+                ),
+            ),
+            vol.Optional("group"): vol.All(cv.string, vol.Length(min=1)),
+        },
+        func="async_start_drill",
     )
     service.async_register_platform_entity_service(
         hass,
@@ -126,6 +146,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelltaleConfigEntry) -> 
     entry.async_on_unload(coordinator.async_add_listener(update_versions))
 
     _remove_other_mode(hass, entry, coordinator.allow_control)
+    if not coordinator.top_lists:
+        _remove_top_lists(hass, entry)
     await hass.config_entries.async_forward_entry_setups(
         entry, _platforms(coordinator.allow_control)
     )
@@ -161,3 +183,13 @@ def _remove_other_mode(
             else item.domain in CONTROL_PLATFORMS
         ):
             registry.async_remove(item.entity_id)
+
+
+def _remove_top_lists(hass: HomeAssistant, entry: TelltaleConfigEntry) -> None:
+    """Tidy up after the top lists are turned off."""
+    registry = er.async_get(hass)
+    for kind in TOP_LISTS:
+        if entity_id := registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{entry.entry_id}_top_{kind}"
+        ):
+            registry.async_remove(entity_id)

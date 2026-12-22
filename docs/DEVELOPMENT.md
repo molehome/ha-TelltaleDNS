@@ -11,6 +11,9 @@ For whoever works on this next. This repository is public: keep addresses, host 
 - **Triggering an anomaly on purpose:** at least 30 names that don't exist within a minute, then another query from the same device in a later minute, or it's never judged. Once an hour per device. `.invalid` names don't count; they're answered locally.
 - **Repeated findings.** TelltaleDNS raises a finding for every hour that something goes on. `coordinator.py` marks the later ones as repeats, by device, kind and domain, counting 24 hours from the last one that wasn't. This is kept in memory, seeded at start from the findings that are still unacknowledged, so a restart can bring one extra alert.
 - **Home Assistant's own start** can raise a `reverse_sweep` finding about Home Assistant.
+- **A drill is reported as maintenance** whose reason starts with "failover drill". `coordinator.py` tells them apart. The cluster view still says the node is ready while one runs.
+- **Drills don't hand over the primary role** (`handover: false`): only DNS is tested. TelltaleDNS refuses a second one within 10 minutes, so one test can run one drill.
+- **Top lists** can't be read with a token limited to a group (HTTP 400), so a failure there never fails the reading.
 - **Event listeners in tests** need `@callback`, or the order of events isn't guaranteed.
 - **Pinned test libraries** in `requirements_test.txt` match what Home Assistant 2026.10 pins. Run the tests in a clean environment before pushing: a missing one passes locally and fails on GitHub.
 
@@ -38,6 +41,7 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 ## Decisions to keep
 
 - Read-only unless **Let Home Assistant make changes** is on.
+- Anything that names devices or domains stays out of the history, and the top lists and drills are off until wanted.
 - It never reads the query log, never follows redirects, and connects only to the addresses entered.
 - The name is spelled **TelltaleDNS**, as the project spells it. MIT licence.
 - Nobody releases, submits to HACS or contacts the maintainer without the owner's say-so.

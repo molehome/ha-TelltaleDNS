@@ -15,6 +15,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -29,11 +30,14 @@ from .const import (
     CONF_ALLOW_CONTROL,
     CONF_PAUSE_MINUTES,
     CONF_SERVICES,
+    CONF_TOP_LISTS,
     DEFAULT_PAUSE_MINUTES,
     DOMAIN,
     LOGGER,
     SCAN_INTERVAL,
     SLOW_INTERVAL,
+    TOP_LENGTH,
+    TOP_LISTS,
 )
 
 type TelltaleConfigEntry = ConfigEntry[TelltaleCoordinator]
@@ -41,6 +45,8 @@ type TelltaleConfigEntry = ConfigEntry[TelltaleCoordinator]
 LOCAL_NODE = "local"
 MAX_SEEN_ANOMALIES = 5000
 REPEAT_WITHIN = timedelta(hours=24)
+# How TelltaleDNS starts the reason of a maintenance window that is a drill.
+DRILL_REASON = "failover drill"
 
 
 @dataclass(slots=True)
@@ -57,6 +63,8 @@ class TelltaleData:
     # By node ID; empty on a standalone node.
     nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
     updates: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The busiest devices and domains, by kind; empty unless turned on.
+    top: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # Anomalies first seen in this reading, oldest first.
     new_anomalies: list[dict[str, Any]] = field(default_factory=list)
 
@@ -76,7 +84,16 @@ class TelltaleData:
         return max(ends, default=None)
 
     def maintenance(self, node_id: str) -> dict[str, Any] | None:
-        """A node's maintenance window, while it has one."""
+        """A node's maintenance window, while it has one that isn't a drill."""
+        window = self._window(node_id)
+        return None if window and _is_drill(window) else window
+
+    def drill(self, node_id: str) -> dict[str, Any] | None:
+        """A node's failover drill, while one runs."""
+        window = self._window(node_id)
+        return window if window and _is_drill(window) else None
+
+    def _window(self, node_id: str) -> dict[str, Any] | None:
         if node_id != LOCAL_NODE:
             return self.nodes.get(node_id, {}).get("maintenance")
         windows = self.health.get("maintenance") or []
@@ -108,6 +125,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
             entry.options.get(CONF_PAUSE_MINUTES, DEFAULT_PAUSE_MINUTES)
         )
         self.service_ids: list[str] = entry.options.get(CONF_SERVICES, [])
+        self.top_lists: bool = entry.options.get(CONF_TOP_LISTS, False)
         self.service_names: dict[str, str] = {}
         self.is_admin = False
         # What each node calls itself, for those Home Assistant has the address of.
@@ -194,6 +212,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
             or {},
         )
         data.updates = await self._updates(data) if slow else self.data.updates
+        data.top = await self._top() if slow else self.data.top
         if slow:
             # Follow an installation closely; otherwise look now and then.
             self._slow_due = (
@@ -216,6 +235,25 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         ids = list(data.nodes) or [LOCAL_NODE]
         results = await asyncio.gather(*(read(i) for i in ids))
         return {i: r for i, r in zip(ids, results, strict=True) if r}
+
+    async def _top(self) -> dict[str, list[dict[str, Any]]]:
+        """Read the top lists. They're extra: without them the rest still works."""
+
+        async def read(kind: str) -> list[dict[str, Any]] | None:
+            try:
+                return await self.client.top(kind, TOP_LENGTH)
+            except TelltaleError as err:
+                LOGGER.debug("Can't read the top %s: %s", kind, err)
+                return None
+
+        if not self.top_lists:
+            return {}
+        results = await asyncio.gather(*(read(kind) for kind in TOP_LISTS))
+        return {
+            kind: items
+            for kind, items in zip(TOP_LISTS, results, strict=True)
+            if items is not None
+        }
 
     @callback
     def _new_anomalies(
@@ -271,6 +309,19 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         if ids:
             await self.async_change(self.client.acknowledge(ids, note))
 
+    async def async_start_drill(
+        self, node_id: str, seconds: int, group: str | None = None
+    ) -> None:
+        """Start a drill, and look again as soon as it is over."""
+        await self.async_change(self.client.start_drill(node_id, seconds, group))
+
+        async def look(_now: datetime) -> None:
+            await self.async_request_refresh()
+
+        self.config_entry.async_on_unload(
+            async_call_later(self.hass, seconds + 1, look)
+        )
+
     async def async_change(self, request: Awaitable[Any]) -> None:
         """Make a change, then read the result."""
         try:
@@ -282,6 +333,10 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
             raise _change_failed(err) from err
         self._slow_due = None
         await self.async_refresh()
+
+
+def _is_drill(window: dict[str, Any]) -> bool:
+    return (window.get("reason") or "").startswith(DRILL_REASON)
 
 
 def _change_failed(err: TelltaleError) -> HomeAssistantError:

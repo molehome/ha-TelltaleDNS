@@ -125,7 +125,12 @@ async def test_reconfigure(hass: HomeAssistant, fake, setup) -> None:
 
 async def test_options(hass: HomeAssistant, fake, setup) -> None:
     entry = await setup()
-    new = {"allow_control": True, "pause_minutes": 15, "services": ["tiktok"]}
+    new = {
+        "allow_control": True,
+        "pause_minutes": 15,
+        "services": ["tiktok"],
+        "top_lists": True,
+    }
     fake.role = "viewer"
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], new)
@@ -135,6 +140,7 @@ async def test_options(hass: HomeAssistant, fake, setup) -> None:
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert hass.states.get("switch.group_kids_block_tiktok").state == "off"
+    assert hass.states.get("sensor.telltaledns_top_domains_24_hours").state == "60"
     assert hass.states.get("binary_sensor.telltaledns_blocking") is None
 
 

@@ -27,6 +27,23 @@ start_maintenance:
       selector:
         text:
 
+start_drill:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    duration:
+      required: false
+      example: "00:01:00"
+      selector:
+        duration:
+    group:
+      required: false
+      example: "kids"
+      selector:
+        text:
+
 acknowledge_anomalies:
   target:
     entity:

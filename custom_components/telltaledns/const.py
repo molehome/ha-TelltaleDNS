@@ -15,11 +15,20 @@ CONF_BACKUP_URL: Final = "backup_url"
 CONF_ALLOW_CONTROL: Final = "allow_control"
 CONF_PAUSE_MINUTES: Final = "pause_minutes"
 CONF_SERVICES: Final = "services"
+CONF_TOP_LISTS: Final = "top_lists"
 
 DEFAULT_PORT: Final = 8053
 # API tokens with chosen permissions may pause for at most an hour.
 DEFAULT_PAUSE_MINUTES: Final = 60
 MAX_PAUSE_MINUTES: Final = 1440
+
+# TelltaleDNS's own limits: a drill that runs longer is an outage.
+MIN_DRILL_SECONDS: Final = 15
+MAX_DRILL_SECONDS: Final = 300
+DEFAULT_DRILL_SECONDS: Final = 60
+
+TOP_LISTS: Final = ["clients", "domains", "blocked"]
+TOP_LENGTH: Final = 10
 
 SCAN_INTERVAL: Final = timedelta(seconds=30)
 # Lists, versions and update state change rarely.

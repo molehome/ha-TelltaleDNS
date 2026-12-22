@@ -41,6 +41,7 @@ from .const import (
     CONF_BACKUP_URL,
     CONF_PAUSE_MINUTES,
     CONF_SERVICES,
+    CONF_TOP_LISTS,
     DEFAULT_PAUSE_MINUTES,
     DOMAIN,
     LOGGER,
@@ -306,6 +307,7 @@ class TelltaleOptionsFlow(OptionsFlowWithReload):
                         mode=SelectSelectorMode.DROPDOWN,
                     )
                 ),
+                vol.Required(CONF_TOP_LISTS, default=False): BooleanSelector(),
             }
         )
         return self.async_show_form(

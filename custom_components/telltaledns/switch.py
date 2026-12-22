@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DEFAULT_DRILL_SECONDS, DOMAIN
 from .coordinator import LOCAL_NODE, TelltaleConfigEntry, TelltaleCoordinator
 from .entity import (
     TelltaleEntity,
@@ -63,6 +63,13 @@ async def async_setup_entry(
         lambda: coordinator.data.nodes or [LOCAL_NODE],
         lambda node: [TelltaleMaintenance(coordinator, node)],
     )
+    # Without a second node, a drill would be an outage.
+    add_for_each(
+        coordinator,
+        async_add_entities,
+        lambda: coordinator.data.nodes if len(coordinator.data.nodes) > 1 else [],
+        lambda node: [TelltaleDrill(coordinator, node)],
+    )
 
 
 class TelltaleSwitch(SwitchEntity):
@@ -80,6 +87,14 @@ class TelltaleSwitch(SwitchEntity):
         """Only maintenance switches can start maintenance."""
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="not_a_maintenance_switch"
+        )
+
+    async def async_start_drill(
+        self, duration: timedelta | None = None, group: str | None = None
+    ) -> None:
+        """Only failover drill switches can start a drill."""
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_a_drill_switch"
         )
 
 
@@ -306,6 +321,46 @@ class TelltaleMaintenance(TelltaleNodeEntity, TelltaleSwitch):
         await self.coordinator.async_change(
             self.coordinator.client.start_maintenance(self._node_id, seconds, reason)
         )
+
+
+class TelltaleDrill(TelltaleNodeEntity, TelltaleSwitch):
+    """A drill: the node really stops answering, and comes back by itself."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    # It takes DNS away from devices without a second server: off unless wanted.
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: TelltaleCoordinator, node_id: str) -> None:
+        """Set up the switch."""
+        super().__init__(coordinator, node_id, "drill")
+
+    @property
+    def is_on(self) -> bool:
+        """Whether a drill is running on the node."""
+        return self.coordinator.data.drill(self._node_id) is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """When the node answers again."""
+        window = self.coordinator.data.drill(self._node_id) or {}
+        return {"until": window.get("until")}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Stop answering for a minute."""
+        await self.async_start_drill()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Answer again now."""
+        await self.coordinator.async_change(
+            self.coordinator.client.end_drill(self._node_id)
+        )
+
+    async def async_start_drill(
+        self, duration: timedelta | None = None, group: str | None = None
+    ) -> None:
+        """Stop answering everyone, or one group, for a given time."""
+        seconds = int(duration.total_seconds()) if duration else DEFAULT_DRILL_SECONDS
+        await self.coordinator.async_start_drill(self._node_id, seconds, group)
 
 
 def _minutes(duration: timedelta) -> int:

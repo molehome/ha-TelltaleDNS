@@ -17,6 +17,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import TOP_LISTS
 from .coordinator import TelltaleConfigEntry, TelltaleCoordinator, TelltaleData
 from .entity import (
     TelltaleEntity,
@@ -198,6 +199,8 @@ async def async_setup_entry(
     if data.blocking is not None:
         descriptions.append(PAUSED_UNTIL)
     async_add_entities(TelltaleSensor(coordinator, d) for d in descriptions)
+    if coordinator.top_lists:
+        async_add_entities(TelltaleTopSensor(coordinator, kind) for kind in TOP_LISTS)
     add_for_each(
         coordinator,
         async_add_entities,
@@ -240,6 +243,42 @@ class TelltaleSensor(TelltaleEntity, SensorEntity):
         return {
             "reasons": [r["summary"] for r in health.get("reasons") or []],
             "nodes_not_answering": health.get("missingNodes") or [],
+        }
+
+
+class TelltaleTopSensor(TelltaleEntity, SensorEntity):
+    """The busiest devices or domains. Its value is the first one's queries."""
+
+    # Names of devices and domains: show them, but keep no history.
+    _unrecorded_attributes = frozenset({"top"})
+
+    def __init__(self, coordinator: TelltaleCoordinator, kind: str) -> None:
+        """Set up the sensor."""
+        super().__init__(coordinator, f"top_{kind}")
+        self._kind = kind
+
+    @property
+    def available(self) -> bool:
+        """Whether the list could be read."""
+        return super().available and self._kind in self.coordinator.data.top
+
+    @property
+    def _items(self) -> list[dict[str, Any]]:
+        return self.coordinator.data.top.get(self._kind, [])
+
+    @property
+    def native_value(self) -> int:
+        """How many queries the first one accounts for."""
+        return self._items[0]["count"] if self._items else 0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The list, busiest first."""
+        return {
+            "top": [
+                {"name": i.get("name") or i["key"], "queries": i["count"]}
+                for i in self._items
+            ]
         }
 
 

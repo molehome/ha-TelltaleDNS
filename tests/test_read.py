@@ -283,6 +283,39 @@ async def test_version_after_upgrade(hass: HomeAssistant, fake, setup, freezer) 
     assert value(hass, "update.node_beta_update") == "off"
 
 
+async def test_top_lists(hass: HomeAssistant, fake, setup, freezer) -> None:
+    entry = await setup()
+    devices = "sensor.telltaledns_top_devices_24_hours"
+    blocked = "sensor.telltaledns_top_blocked_domains_24_hours"
+    assert hass.states.get(devices) is None
+    # Not even read unless wanted.
+    assert not [c for c in fake.calls if c[1] == "/stats/top"]
+
+    hass.config_entries.async_update_entry(entry, options={"top_lists": True})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert value(hass, devices) == "90"
+    assert hass.states.get(devices).attributes["top"] == [
+        {"name": "garden-camera", "queries": 90},
+        {"name": "10.1.1.51", "queries": 10},
+    ]
+    assert value(hass, "sensor.telltaledns_top_domains_24_hours") == "60"
+    assert value(hass, blocked) == "0"
+    entity = hass.data["entity_components"]["sensor"].get_entity(devices)
+    assert "top" in entity._state_info["unrecorded_attributes"]
+
+    # They're extra: a token that can't read them breaks nothing else.
+    fake.forbidden = {"/stats/top"}
+    await tick(hass, freezer, 660)
+    assert value(hass, devices) == STATE_UNAVAILABLE
+    assert value(hass, "sensor.telltaledns_health") == "healthy"
+
+    hass.config_entries.async_update_entry(entry, options={})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert er.async_get(hass).async_get(devices) is None
+
+
 async def test_private_details_stay_out_of_history(
     hass: HomeAssistant, fake, setup
 ) -> None:

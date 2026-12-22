@@ -8,10 +8,11 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 import pytest
 
 from .fake import NODE_B, URL_A
-from .test_read import value
+from .test_read import tick, value
 
 
 async def call(hass: HomeAssistant, action: str, entity_id: str, **data: Any) -> None:
@@ -141,6 +142,61 @@ async def test_maintenance(hass: HomeAssistant, fake, setup) -> None:
     assert value(hass, "switch.node_alpha_maintenance") == "off"
     await call(hass, "switch.turn_off", switch)
     assert value(hass, switch) == "off"
+
+
+async def enable(hass: HomeAssistant, entity_id: str) -> None:
+    """Turn on an entity that is off by default."""
+    registry = er.async_get(hass)
+    entry = registry.async_update_entity(entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(entry.config_entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_drill(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup(allow_control=True)
+    drill, maintenance = (
+        "switch.node_beta_failover_drill",
+        "switch.node_beta_maintenance",
+    )
+    assert hass.states.get(drill) is None
+    await enable(hass, drill)
+    assert value(hass, drill) == "off"
+    everyone = {
+        "forSecs": 60,
+        "targets": "all",
+        "reason": "Started from Home Assistant",
+        "handover": False,
+    }
+    await call(hass, "switch.turn_on", drill)
+    assert fake.writes()[-1] == ("POST", f"/nodes/{NODE_B}/drill", everyone)
+    # TelltaleDNS reports a drill as a kind of maintenance; here it's one or the other.
+    assert (value(hass, drill), value(hass, maintenance)) == ("on", "off")
+    await call(hass, "switch.turn_off", drill)
+    assert fake.writes()[-1][:2] == ("DELETE", f"/nodes/{NODE_B}/drill")
+    assert value(hass, drill) == "off"
+
+    action = "telltaledns.start_drill"
+    await call(hass, action, drill, duration={"seconds": 20}, group="kids")
+    assert fake.writes()[-1][2] == everyone | {
+        "forSecs": 20,
+        "targets": {"group": "kids"},
+    }
+    # It ends by itself, and shows without waiting for the next reading.
+    fake.maintenance.clear()
+    await tick(hass, freezer, 22)
+    assert value(hass, drill) == "off"
+
+    for seconds in (14, 301):
+        with pytest.raises(Exception, match="value must be at"):
+            await call(hass, action, drill, duration={"seconds": seconds})
+    with pytest.raises(ServiceValidationError):
+        await call(hass, action, maintenance)
+
+
+async def test_no_drill_without_another_node(hass: HomeAssistant, fake, setup) -> None:
+    del fake.nodes[NODE_B]
+    await setup(allow_control=True)
+    assert not [e for e in er.async_get(hass).entities if e.endswith("_drill")]
 
 
 async def test_install_update(hass: HomeAssistant, fake, setup) -> None:

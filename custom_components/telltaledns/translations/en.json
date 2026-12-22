@@ -67,12 +67,14 @@
         "data": {
           "allow_control": "Let Home Assistant make changes",
           "pause_minutes": "Turning blocking off lasts",
-          "services": "Services to show as switches"
+          "services": "Services to show as switches",
+          "top_lists": "Show top devices and domains"
         },
         "data_description": {
           "allow_control": "Needs an API token that may make changes. Changes to groups and lists are saved in TelltaleDNS and take priority over its configuration file.",
           "pause_minutes": "TelltaleDNS always turns blocking back on, after a day at most. A token with chosen permissions can pause for 60 minutes at most.",
-          "services": "Each group gets a switch for every service you pick, such as YouTube or TikTok."
+          "services": "Each group gets a switch for every service you pick, such as YouTube or TikTok.",
+          "top_lists": "Adds three sensors with the busiest devices, the most looked-up domains and the most blocked domains of the last 24 hours. Anyone who can see your dashboards can see them. The lists stay out of Home Assistant's history."
         }
       }
     },
@@ -265,6 +267,33 @@
       },
       "node_upstream_p90": {
         "name": "Upstream latency (90th percentile)"
+      },
+      "top_clients": {
+        "name": "Top devices (24 hours)",
+        "unit_of_measurement": "queries",
+        "state_attributes": {
+          "top": {
+            "name": "Top"
+          }
+        }
+      },
+      "top_domains": {
+        "name": "Top domains (24 hours)",
+        "unit_of_measurement": "queries",
+        "state_attributes": {
+          "top": {
+            "name": "Top"
+          }
+        }
+      },
+      "top_blocked": {
+        "name": "Top blocked domains (24 hours)",
+        "unit_of_measurement": "queries",
+        "state_attributes": {
+          "top": {
+            "name": "Top"
+          }
+        }
       }
     },
     "switch": {
@@ -298,6 +327,14 @@
             "name": "Reason"
           }
         }
+      },
+      "node_drill": {
+        "name": "Failover drill",
+        "state_attributes": {
+          "until": {
+            "name": "Until"
+          }
+        }
       }
     },
     "update": {
@@ -321,6 +358,9 @@
     },
     "control_not_allowed": {
       "message": "Turn on \"Let Home Assistant make changes\" in the TelltaleDNS options first."
+    },
+    "not_a_drill_switch": {
+      "message": "Choose a TelltaleDNS failover drill switch for this action."
     }
   },
   "services": {
@@ -359,6 +399,20 @@
         "note": {
           "name": "Note",
           "description": "Why, for example \"the TV's monthly update\". Shown with the finding in TelltaleDNS."
+        }
+      }
+    },
+    "start_drill": {
+      "name": "Start failover drill",
+      "description": "Makes a node stop answering DNS for a short time, to check that devices switch to another node. Devices without a second DNS server lose DNS until it ends. TelltaleDNS allows one drill every 10 minutes.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "From 15 seconds to 5 minutes. Left out, one minute."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Stop answering only the devices of this group. Left out, everyone."
         }
       }
     }

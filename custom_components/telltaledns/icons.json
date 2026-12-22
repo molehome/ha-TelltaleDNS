@@ -102,6 +102,15 @@
       },
       "node_upstream_p90": {
         "default": "mdi:timer-outline"
+      },
+      "top_clients": {
+        "default": "mdi:devices"
+      },
+      "top_domains": {
+        "default": "mdi:web"
+      },
+      "top_blocked": {
+        "default": "mdi:cancel"
       }
     },
     "switch": {
@@ -128,6 +137,12 @@
       },
       "node_maintenance": {
         "default": "mdi:wrench-clock"
+      },
+      "node_drill": {
+        "default": "mdi:server-network",
+        "state": {
+          "on": "mdi:server-network-off"
+        }
       }
     }
   },
@@ -140,6 +155,9 @@
     },
     "acknowledge_anomalies": {
       "service": "mdi:check-all"
+    },
+    "start_drill": {
+      "service": "mdi:server-network-off"
     }
   }
 }

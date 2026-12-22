@@ -33,7 +33,7 @@ from pytest_socket import enable_socket
 
 from custom_components.telltaledns.const import DOMAIN
 
-from .test_control import call
+from .test_control import call, enable
 from .test_read import value
 
 BINARY = os.environ.get("TELLTALE_BIN")
@@ -217,7 +217,7 @@ def cluster(
         )
         chosen = {"kind": "agent", "ratePerMinute": 1000}
         read = ["analytics:read", "config:read"]
-        change = ["ops:pause", "ops:maintenance", "ops:anomalies"]
+        change = ["ops:pause", "ops:maintenance", "ops:anomalies", "ops:drill"]
         change += ["config:write:groups", "config:write:lists"]
         tokens = {
             name: post("/tokens", {"name": name, **body}, session["csrfToken"])["token"]
@@ -431,6 +431,49 @@ async def test_anomaly(hass: HomeAssistant, socket_enabled, cluster) -> None:
             break
         await asyncio.sleep(0.5)
     assert value(hass, count) == "0"
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_top_lists(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    for _ in range(5):
+        lookup(cluster[0], "busy.example.org", OTHER)
+    entry = await connect(hass, cluster, "read", control=False)
+    hass.config_entries.async_update_entry(entry, options={"top_lists": True})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    top = {
+        kind: hass.states.get(f"sensor.telltaledns_top_{kind}_24_hours").attributes[
+            "top"
+        ]
+        for kind in ("devices", "domains", "blocked_domains")
+    }
+    assert OTHER in {i["name"] for i in top["devices"]}
+    assert "busy.example.org" in {i["name"] for i in top["domains"]}
+    assert "ads.example.com" in {i["name"] for i in top["blocked_domains"]}
+    assert "busy.example.org" not in {i["name"] for i in top["blocked_domains"]}
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_drill(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    """The node goes silent, the other one answers, and it comes back."""
+    first, second, _ = cluster
+    entry = await connect(hass, cluster, "chosen")
+    drill = "switch.node_alpha_failover_drill"
+    # The node is never silent for itself, and devices are known once they've asked.
+    await becomes(first, "example.org", KID, REAL)
+    await enable(hass, drill)
+    await call(hass, "telltaledns.start_drill", drill, duration={"seconds": 60})
+    assert value(hass, drill) == "on"
+    assert value(hass, "switch.node_alpha_maintenance") == "off"
+    loop = asyncio.get_running_loop()
+    with pytest.raises(TimeoutError):
+        await loop.run_in_executor(None, lookup, first, "example.org", KID)
+    await becomes(second, "example.org", KID, REAL)
+    await call(hass, "switch.turn_off", drill)
+    assert value(hass, drill) == "off"
+    await becomes(first, "example.org", KID, REAL)
+    with pytest.raises(HomeAssistantError, match="10 minutes between drills"):
+        await call(hass, "switch.turn_on", drill)
     await hass.config_entries.async_remove(entry.entry_id)
 
 

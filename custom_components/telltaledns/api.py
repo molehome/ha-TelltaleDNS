@@ -240,6 +240,12 @@ class TelltaleClient:
         """Unacknowledged device anomalies of the last 7 days."""
         return await self._items("/analytics/anomalies", acknowledged="false")
 
+    async def top(self, kind: str, limit: int) -> list[Json]:
+        """The busiest devices or domains of the last 24 hours, busiest first."""
+        return await self._items(
+            "/stats/top", kind=kind, limit=str(limit), **{"from": "-24h"}
+        )
+
     async def node_update(self, node: str) -> Json:
         """A node's version and update state."""
         return await self._get(f"/nodes/{quote(node, safe='')}/update")
@@ -273,6 +279,23 @@ class TelltaleClient:
     async def end_maintenance(self, node: str) -> None:
         """End a node's maintenance."""
         await self._request("DELETE", f"/nodes/{quote(node, safe='')}/maintenance")
+
+    async def start_drill(
+        self, node: str, seconds: int, group: str | None = None
+    ) -> None:
+        """Have a node stop answering everyone, or one group, for a short time."""
+        body: Json = {
+            "forSecs": seconds,
+            "targets": "all" if group is None else {"group": group},
+            "reason": "Started from Home Assistant",
+            # Only DNS is tested: leave the primary where it is.
+            "handover": False,
+        }
+        await self._request("POST", f"/nodes/{quote(node, safe='')}/drill", body=body)
+
+    async def end_drill(self, node: str) -> None:
+        """Have a node answer again before its drill is over."""
+        await self._request("DELETE", f"/nodes/{quote(node, safe='')}/drill")
 
     async def install_update(self, node: str, version: str) -> None:
         """Ask a node to install a version."""

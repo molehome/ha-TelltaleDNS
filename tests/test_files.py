@@ -27,6 +27,7 @@ def test_every_entity_has_a_name_and_icon(hass) -> None:
     names = json.loads((ROOT / "translations/en.json").read_text())["entity"]
     icons = json.loads((ROOT / "icons.json").read_text())["entity"]
     used = {d.key for d in (*sensor.SENSORS, sensor.ANOMALIES, sensor.PAUSED_UNTIL)}
+    used |= {f"top_{kind}" for kind in const.TOP_LISTS}
     used |= {f"group_{d.key}" for d in sensor.GROUP_SENSORS}
     used |= {f"node_{d.key}" for d in sensor.NODE_SENSORS}
     assert set(names["sensor"]) == used
