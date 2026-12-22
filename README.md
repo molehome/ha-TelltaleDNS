@@ -1,10 +1,21 @@
 # TelltaleDNS for Home Assistant
 
+[![Release](https://img.shields.io/github/v/release/molehome/ha-TelltaleDNS)](https://github.com/molehome/ha-TelltaleDNS/releases/latest)
+[![Validate](https://github.com/molehome/ha-TelltaleDNS/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/molehome/ha-TelltaleDNS/actions/workflows/validate.yml)
+[![Live test](https://github.com/molehome/ha-TelltaleDNS/actions/workflows/live.yml/badge.svg?branch=main)](https://github.com/molehome/ha-TelltaleDNS/actions/workflows/live.yml)
+
 See how your DNS is doing, hear about it when a device starts behaving oddly, and control blocking for each group of devices. This connects Home Assistant to [TelltaleDNS](https://github.com/paimonsoror/telltaledns), a self-hosted DNS resolver and ad blocker.
 
 > This is a community integration. It isn't made by the TelltaleDNS project.
 
-<img src="docs/img/controls.webp" width="640" alt="Two cards in Home Assistant. Left: the TelltaleDNS service with a blocking switch and sensors for active devices, blocked queries, cache hits, health and latency. Right: the group kids, with switches to block Roblox, TikTok and YouTube, a blocking switch, safe search and a YouTube restriction.">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.webp">
+  <img src="docs/img/dashboard-light.webp" alt="A Home Assistant dashboard with made-up devices: DNS health and statistics, two nodes serving, switches to block TikTok, Roblox and YouTube for the group Kids, and an alert that Garden Camera asked for many names that don't exist.">
+</picture>
+
+_A dashboard you can build with it. Every device and number is made up._
+
+[Install](#install) · [API token](#the-api-token) · [What you get](#what-you-get) · [Automations](#ready-made-automations) · [Privacy](#privacy) · [Troubleshooting](#troubleshooting)
 
 ## What you can do with it
 
@@ -17,26 +28,61 @@ See how your DNS is doing, hear about it when a device starts behaving oddly, an
 
 You need Home Assistant 2026.10 or later, and TelltaleDNS 0.13.0 or later.
 
-1. In Home Assistant open **HACS** (or **Marketplace**), then the menu ⋮ → **Custom repositories**.
-2. Add `https://github.com/molehome/ha-TelltaleDNS` with type **Integration**.
+1. In Home Assistant open **HACS** (or **Marketplace**, its name since Home Assistant 2026.11).
+2. If TelltaleDNS isn't listed there yet, open the menu ⋮ → **Custom repositories** and add `https://github.com/molehome/ha-TelltaleDNS` with type **Integration**.
 3. Find **TelltaleDNS**, select **Download**, then restart Home Assistant.
-4. Go to **Settings → Devices & services → Add integration → TelltaleDNS**.
+4. Make an [API token](#the-api-token) in TelltaleDNS.
+5. Go to **Settings → Devices & services → Add integration → TelltaleDNS**, and enter the address and the token.
+
+| You're asked for | |
+| --- | --- |
+| Address | Where you open TelltaleDNS's web page, such as `http://192.168.1.2:8053` |
+| Second node | Optional: [another node of the same cluster](#more-than-one-node) |
+| API token | The one you made in step 4 |
+| Check the HTTPS certificate | Turn it off only for a certificate you made yourself |
+| Let Home Assistant make changes | Off by default. Turn it on for the controls; the token must allow changes too |
 
 To install by hand, copy `custom_components/telltaledns` into your `config/custom_components/` folder and restart.
 
 ### The API token
 
-Make one in TelltaleDNS under **Settings → API tokens**.
+Home Assistant signs in to TelltaleDNS with an API token. Make one just for Home Assistant, with only the permissions it needs:
 
-| You want to | Kind of token | What it can't do |
+1. In TelltaleDNS open **Settings → API tokens**.
+2. Give it a name, such as `home-assistant`, and set **Kind** to **chosen permissions (an agent token)**.
+3. Tick the permissions from the table below, and nothing else.
+4. Leave the group on **All groups** and the requests per minute as they are.
+5. Choose when it expires. When it does, Home Assistant asks you for a new one.
+6. Select **Create token** and copy it straight away: it starts with `tt_` and is shown only once.
+
+| Permission | Needed for | Read only | With controls |
+| --- | --- | :-: | :-: |
+| `analytics:read` | Health, statistics, nodes, versions, anomalies, whether blocking is on, top lists | ✓ | ✓ |
+| `config:read` | Groups, filter lists and the services you can block | ✓ | ✓ |
+| `ops:pause` | Pausing blocking | | ✓ |
+| `ops:anomalies` | Acknowledging anomalies | | ✓ |
+| `ops:maintenance` | Maintenance | | ✓ |
+| `config:write:groups` | Safe search, YouTube restriction and blocked services | | ✓ |
+| `config:write:lists` | Turning filter lists on and off | | ✓ |
+| `ops:drill` | Failover drills | | Only if you want them |
+
+Don't tick `querylog:read`: this integration never reads the query log.
+
+A token with chosen permissions can pause blocking for an hour at most, can't refresh filter lists and can't install updates. For those, set **Kind** to **a role** instead:
+
+| Role | Adds | Bear in mind |
 | --- | --- | --- |
-| Only look | Chosen permissions: `analytics:read`, `config:read` | Change anything, or read the query log |
-| Look and control | Chosen permissions: those two, plus `ops:pause`, `ops:maintenance`, `ops:anomalies`, `config:write:groups`, `config:write:lists` | Pause for more than an hour, refresh lists, or read the query log |
-| Also run failover drills | The same, plus `ops:drill` | As above |
-| Everything except updates | Role: **write** | Install updates. It can read the query log, though this integration never does |
-| Install updates too | Role: **admin** | Nothing: it can do whatever you can. Best avoided |
+| **write** | Pauses of up to 24 hours, and refreshing filter lists | It could also read the query log |
+| **admin** | Installing TelltaleDNS updates, on native installs | It can do nearly everything you can. Best avoided |
 
-Home Assistant keeps the token in its own storage, so it's in your backups too. With a plain `http://` address, the token crosses your network unencrypted.
+Your own TelltaleDNS account needs the operator role to make a token that changes things, and the admin role for an admin token.
+
+**Keeping it safe**
+
+- Home Assistant keeps the token in its own storage, so it's in your backups too. It's never shown again, logged, or put in diagnostics.
+- With a plain `http://` address the token crosses your network unencrypted. Use `https://` if others share your network.
+- **To change the token or its permissions,** make a new one, then go to **Settings → Devices & services → TelltaleDNS → ⋮ → Reconfigure** and enter it. Then revoke the old one in TelltaleDNS.
+- **If it leaks,** revoke it in TelltaleDNS under **Settings → API tokens**. It stops working at once.
 
 ### More than one node
 
@@ -44,7 +90,20 @@ With a cluster, enter one node as the address and another as the **second node**
 
 Nodes are named after their site. If several share a site, the two whose addresses you entered go by their own host name instead (or their address, if the host name is only a container ID), and any others get part of their node ID.
 
+## Options
+
+**Settings → Devices & services → TelltaleDNS → Configure**
+
+| Option | |
+| --- | --- |
+| Let Home Assistant make changes | Adds the controls. Without it, the integration never sends a change |
+| Turning blocking off lasts | How long the blocking switches pause it: 60 minutes unless you change it |
+| Services to show as switches | Each group gets a switch for every service you pick, such as YouTube |
+| Show top devices and domains | Adds the [top lists](#top-devices-on-a-dashboard) |
+
 ## What you get
+
+Most of it is read every 30 seconds; versions, filter lists and top lists every 10 minutes.
 
 **Always**
 
@@ -153,6 +212,26 @@ Turn on **Show top devices and domains** in the integration's options, then add 
 | {{ item.name }} | {{ '{:,}'.format(item.queries) }} |
 {% endfor %}
 ```
+
+## Troubleshooting
+
+| You see | What to do |
+| --- | --- |
+| **TelltaleDNS doesn't accept this API token** | It was copied incompletely, or has expired or been revoked. |
+| **This API token can't read statistics** | Make a token with `analytics:read`. If it has that already, check that **Allow agent tokens** is on in TelltaleDNS's settings |
+| **This API token can only read** | Use a token with the change permissions, or leave **Let Home Assistant make changes** off |
+| **Can't reach TelltaleDNS at this address** | Open the address in a browser. It's the web page's address (port 8053 unless you changed it), not the DNS port |
+| **TelltaleDNS didn't make the change: …** | The rest of the message is TelltaleDNS's own reason, often a missing permission. [Which one?](#the-api-token) |
+| No groups or filter lists | Make a token with `config:read` |
+| Top lists are unavailable | The token is limited to one group. Make one for **All groups** |
+| No failover drill switch | You need at least two nodes. Then enable the entity on the node's device page |
+| YouTube restriction is unavailable | Turn on safe search for that group |
+
+For anything else, [open an issue](https://github.com/molehome/ha-TelltaleDNS/issues/new/choose). Attach the diagnostics file (**⋮ → Download diagnostics** on the integration): it has no names, addresses, domains or token in it.
+
+## Remove it
+
+Delete the integration under **Settings → Devices & services → TelltaleDNS → ⋮ → Delete**, then remove it in HACS and restart. Nothing changes in TelltaleDNS: pauses and maintenance end by themselves, and group or list settings you changed stay as they are. Revoke the API token there too.
 
 ## Development
 
