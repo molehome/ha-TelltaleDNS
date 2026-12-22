@@ -2,8 +2,6 @@
 
 See how your DNS is doing, hear about it when a device starts behaving oddly, and control blocking for each group of devices. This connects Home Assistant to [TelltaleDNS](https://github.com/paimonsoror/telltaledns), a self-hosted DNS resolver and ad blocker.
 
-> **Status:** not released yet. It works against TelltaleDNS 0.13.0 and 0.14.0, but expect changes until v0.1.0.
->
 > This is a community integration. It isn't made by the TelltaleDNS project.
 
 <img src="docs/img/controls.webp" width="640" alt="Two cards in Home Assistant. Left: the TelltaleDNS service with a blocking switch and sensors for active devices, blocked queries, cache hits, health and latency. Right: the group kids, with switches to block Roblox, TikTok and YouTube, a blocking switch, safe search and a YouTube restriction.">
@@ -55,7 +53,7 @@ Nodes are named after their site. If several share a site, the two whose address
 | Statistics, last 24 hours | Queries, blocked, cache hits, active devices. More are there but turned off |
 | Latency | Typical time to answer from upstream |
 | Each node | Whether it's serving DNS, its query rate and failures, and its version |
-| Device anomaly | An event for each new finding, with the device, domain and an explanation |
+| Device anomaly | An event for each new finding, with the device, domain, an explanation and whether it's a repeat |
 | Blocking | Whether it's on, for everyone and for each group, and when a pause ends |
 
 **With "Let Home Assistant make changes" turned on**
@@ -80,6 +78,8 @@ It's off by default. Without it, the integration never sends a change.
 - **A blocked service or safe search can take a minute to be noticed**, because devices remember earlier answers.
 - **YouTube restriction needs safe search.** It's unavailable while safe search is off.
 - **Most anomalies need a learning period** in TelltaleDNS, 7 days by default. A burst of names that don't exist is reported from the start. Findings that already existed when Home Assistant started don't trigger the event.
+- **Something that goes on is reported every hour.** TelltaleDNS raises a new finding for each hour a device stays unusual, and a lasting change may never become its new normal ([reported](https://github.com/paimonsoror/telltaledns/issues/251)). The event marks the same device, kind and domain as a `repeat` for 24 hours, and the phone notification skips repeats, so you hear about it once a day. To stop it altogether, mute that kind for the device in TelltaleDNS.
+- **Installing updates from Home Assistant is the least tested part.** Automated tests cover it, but it hasn't yet been used on a real installation.
 - **Restarting Home Assistant can look like an anomaly.** It may look up the names of many local addresses as it starts, which TelltaleDNS can report as "Looking up many local addresses" from Home Assistant's own address. That's harmless: acknowledge it, or mute that kind for Home Assistant's address in TelltaleDNS.
 
 ## Privacy
@@ -95,7 +95,7 @@ Import one, pick your entities, and save. No YAML needed.
 
 | Blueprint | What it does | |
 | --- | --- | --- |
-| Unusual device | A phone notification when a device behaves unusually, with an optional **Acknowledge** button | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftelltaledns%2Fdevice_anomaly.yaml) |
+| Unusual device | A phone notification when a device behaves unusually, once a day at most for the same thing, with an optional **Acknowledge** button | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftelltaledns%2Fdevice_anomaly.yaml) |
 | DNS needs a look | Tells you when TelltaleDNS isn't healthy or can't be reached, and when it's back | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftelltaledns%2Fdns_health.yaml) |
 | Pause blocking | A script that pauses blocking for ten minutes, or as long as you like, for everyone or one group | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmolehome%2Fha-TelltaleDNS%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftelltaledns%2Fpause_blocking.yaml) |
 
@@ -145,6 +145,6 @@ python scripts/fetch_telltale.py ./telltale
 TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 ```
 
-Where the work stands and what's left before the first release: [docs/HANDOVER.md](docs/HANDOVER.md).
+How the code is laid out, what to keep, and how to release: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 [MIT licence](LICENSE). Report security problems [privately](SECURITY.md).

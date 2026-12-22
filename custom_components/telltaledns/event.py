@@ -58,6 +58,7 @@ class TelltaleAnomaly(TelltaleEntity, EventEntity):
                         "domain": finding.get("domain"),
                         "detail": finding["detail"],
                         "started": finding["windowStart"],
+                        "repeat": finding["repeat"],
                     },
                 )
                 self.async_write_ha_state()

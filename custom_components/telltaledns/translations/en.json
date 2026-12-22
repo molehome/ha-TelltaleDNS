@@ -160,6 +160,9 @@
           },
           "finding_id": {
             "name": "Finding ID"
+          },
+          "repeat": {
+            "name": "Repeat"
           }
         }
       }

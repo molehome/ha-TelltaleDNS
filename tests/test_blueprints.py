@@ -86,7 +86,11 @@ async def test_anomaly_with_button(
         kinds=["beacon"],
     )
     # Both arrive in one reading; only one is of a chosen kind.
-    fake.anomalies = [finding("new"), finding("other", kind="dga"), finding("old")]
+    fake.anomalies = [
+        finding("new", domain="new.example"),
+        finding("other", kind="dga"),
+        finding("old"),
+    ]
     await tick(hass, freezer)
     assert len(fake.pushes) == 1
     push = fake.pushes[0]
@@ -110,7 +114,11 @@ async def test_anomaly_without_button(
 ) -> None:
     await setup()
     await use(hass, "automation", "device_anomaly", anomaly=EVENT, phone=phone)
-    fake.anomalies = [finding("b"), finding("a", kind="never_seen"), finding("old")]
+    fake.anomalies = [
+        finding("b", domain="new.example"),
+        finding("a", kind="never_seen"),
+        finding("old"),
+    ]
     await tick(hass, freezer)
     assert len(fake.pushes) == 2
     assert fake.pushes[0]["data"]["actions"] == []
@@ -120,6 +128,23 @@ async def test_anomaly_without_button(
     fake.down = set()
     await tick(hass, freezer)
     assert len(fake.pushes) == 2
+
+
+@pytest.mark.parametrize(("inputs", "pushes"), [({}, 1), ({"repeats": True}, 3)])
+async def test_anomaly_repeats(
+    hass: HomeAssistant, fake, setup, freezer, phone: str, *, inputs, pushes: int
+) -> None:
+    """Something that goes on for hours is told once, unless asked for."""
+    await setup()
+    await use(
+        hass, "automation", "device_anomaly", anomaly=EVENT, phone=phone, **inputs
+    )
+    for hour in (11, 12, 13):
+        start = f"2026-12-21T{hour}:00:00Z"
+        spike = finding(str(hour), kind="rate_spike", domain=None, windowStart=start)
+        fake.anomalies = [spike, *fake.anomalies]
+        await tick(hass, freezer)
+    assert len(fake.pushes) == pushes
 
 
 async def test_health(hass: HomeAssistant, fake, setup, freezer) -> None:

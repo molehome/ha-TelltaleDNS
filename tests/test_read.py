@@ -163,6 +163,34 @@ async def test_anomaly_events(hass: HomeAssistant, fake, setup, freezer) -> None
     assert value(hass, "sensor.telltaledns_unacknowledged_anomalies") == "3"
 
 
+async def test_repeated_anomalies(hass: HomeAssistant, fake, setup, freezer) -> None:
+    """Something that goes on is a repeat until a day has passed."""
+
+    def at(ident: str, start: str, **extra) -> dict:
+        extra = {"client": "10.1.1.7", "kind": "rate_spike", "domain": None} | extra
+        return finding(ident, windowStart=f"2026-12-{start}:00:00Z", **extra)
+
+    # It was already going on when Home Assistant started.
+    fake.anomalies = [at("start", "21T10")]
+    await setup()
+    for item, repeat in (
+        (at("next hour", "21T11"), True),
+        (at("another device", "21T11", client="10.1.1.8"), False),
+        (at("another kind", "21T11", kind="dga"), False),
+        (at("a domain", "21T11", kind="drift", domain="a.example"), False),
+        (at("another domain", "21T12", kind="drift", domain="b.example"), False),
+        # Repeats don't put off the daily reminder.
+        (at("almost a day", "22T09"), True),
+        (at("a day", "22T10"), False),
+        (at("after the reminder", "22T11"), True),
+    ):
+        # Acknowledged findings leave the list; that doesn't make the next one new.
+        fake.anomalies = [item]
+        await tick(hass, freezer)
+        found = hass.states.get("event.telltaledns_device_anomaly").attributes
+        assert (found["finding_id"], found["repeat"]) == (item["id"], repeat)
+
+
 async def test_new_and_removed_group(hass: HomeAssistant, fake, setup, freezer) -> None:
     entry = await setup()
     groups = fake.definitions["group"]

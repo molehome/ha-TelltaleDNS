@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -40,6 +40,7 @@ type TelltaleConfigEntry = ConfigEntry[TelltaleCoordinator]
 
 LOCAL_NODE = "local"
 MAX_SEEN_ANOMALIES = 5000
+REPEAT_WITHIN = timedelta(hours=24)
 
 
 @dataclass(slots=True)
@@ -116,6 +117,8 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         self._slow_due: datetime | None = None
         # None until the first reading: what is already there isn't new.
         self._seen_anomalies: dict[str, None] | None = None
+        # When each device, kind and domain last had a finding that wasn't a repeat.
+        self._last_original: dict[tuple[str, str, str | None], datetime] = {}
 
     async def _async_setup(self) -> None:
         """Read what doesn't change while running."""
@@ -218,7 +221,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
     def _new_anomalies(
         self, anomalies: list[dict[str, Any]] | None
     ) -> list[dict[str, Any]]:
-        """Return findings not seen before, oldest first."""
+        """Return findings not seen before, oldest first, and mark the repeats."""
         if anomalies is None:
             return []
         first = self._seen_anomalies is None
@@ -229,11 +232,31 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
                 continue
             seen[finding["id"]] = None
             # `informational` findings are things to see, not anomalies.
-            if not first and not finding.get("informational"):
-                new.append(finding)
+            if finding.get("informational"):
+                continue
+            repeat = self._is_repeat(finding)
+            if not first:
+                new.append({**finding, "repeat": repeat})
         while len(seen) > MAX_SEEN_ANOMALIES:
             del seen[next(iter(seen))]
         return new
+
+    def _is_repeat(self, finding: dict[str, Any]) -> bool:
+        """Whether the same thing was already found in the last 24 hours.
+
+        TelltaleDNS raises a finding for every hour that something goes on. Counting
+        from the last one that wasn't a repeat brings a reminder once a day.
+        """
+        start = dt_util.parse_datetime(finding["windowStart"])
+        if start is None:
+            return False
+        key = (finding["client"], finding["kind"], finding.get("domain"))
+        last = self._last_original.pop(key, None)
+        repeat = last is not None and abs(start - last) < REPEAT_WITHIN
+        self._last_original[key] = last if repeat else start
+        while len(self._last_original) > MAX_SEEN_ANOMALIES:
+            del self._last_original[next(iter(self._last_original))]
+        return repeat
 
     async def async_acknowledge(
         self, ids: list[str] | None = None, note: str | None = None

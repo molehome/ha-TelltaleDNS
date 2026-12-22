@@ -57,6 +57,14 @@ blueprint:
               value: reverse_sweep
             - label: Anything else
               value: other
+    repeats:
+      name: Also tell me about repeats
+      description: >-
+        TelltaleDNS reports something that goes on for hours once an hour. Left off,
+        you hear about the same device, kind and domain once a day at most.
+      default: false
+      selector:
+        boolean:
     acknowledge:
       name: Show an Acknowledge button
       description: >-
@@ -71,6 +79,7 @@ max: 20
 
 variables:
   acknowledge: !input acknowledge
+  repeats: !input repeats
   prefix: TELLTALEDNS_ACK_
 
 triggers:
@@ -87,8 +96,8 @@ triggers:
 
 conditions:
   - or:
-      - condition: trigger
-        id: anomaly
+      - "{{ trigger.id == 'anomaly'
+            and (repeats or not trigger.to_state.attributes.get('repeat')) }}"
       - "{{ trigger.id == 'tap' and acknowledge
             and trigger.event.data.get('action', '').startswith(prefix) }}"
 
