@@ -81,6 +81,15 @@ class TelltaleSwitch(SwitchEntity):
             translation_domain=DOMAIN, translation_key="not_a_blocking_switch"
         )
 
+    async def async_allow_domain(self, **kwargs: Any) -> None:
+        """Only blocking switches take domain rules."""
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_a_blocking_switch"
+        )
+
+    async_block_domain = async_allow_domain
+    async_remove_domain_rule = async_allow_domain
+
     async def async_start_maintenance(
         self, duration: timedelta | None = None, reason: str | None = None
     ) -> None:
@@ -98,7 +107,55 @@ class TelltaleSwitch(SwitchEntity):
         )
 
 
-class TelltaleBlocking(TelltaleEntity, TelltaleSwitch):
+class TelltaleDomainRules(TelltaleSwitch):
+    """The domain rules of a blocking switch, for whoever that switch is about."""
+
+    coordinator: TelltaleCoordinator
+    # None is everyone.
+    _group: str | None = None
+
+    async def async_allow_domain(
+        self,
+        domain: str,
+        device: str | None = None,
+        duration: timedelta | None = None,
+        note: str | None = None,
+    ) -> None:
+        """Allow a domain, whatever the filter lists say."""
+        await self.coordinator.async_set_rule(
+            action="allow",
+            domain=domain,
+            group=self._group,
+            device=device,
+            duration=duration,
+            note=note,
+        )
+
+    async def async_block_domain(
+        self,
+        domain: str,
+        device: str | None = None,
+        duration: timedelta | None = None,
+        note: str | None = None,
+    ) -> None:
+        """Block a domain."""
+        await self.coordinator.async_set_rule(
+            action="block",
+            domain=domain,
+            group=self._group,
+            device=device,
+            duration=duration,
+            note=note,
+        )
+
+    async def async_remove_domain_rule(
+        self, domain: str, device: str | None = None
+    ) -> None:
+        """Let the filter lists decide again."""
+        await self.coordinator.async_remove_rule(domain, self._group, device)
+
+
+class TelltaleBlocking(TelltaleEntity, TelltaleDomainRules):
     """Blocking for everyone. Off is a pause: TelltaleDNS always turns it back on."""
 
     def __init__(self, coordinator: TelltaleCoordinator) -> None:
@@ -127,7 +184,7 @@ class TelltaleBlocking(TelltaleEntity, TelltaleSwitch):
         )
 
 
-class TelltaleGroupBlocking(TelltaleGroupEntity, TelltaleSwitch):
+class TelltaleGroupBlocking(TelltaleGroupEntity, TelltaleDomainRules):
     """Blocking for one group."""
 
     _unrecorded_attributes = frozenset({"paused_until"})

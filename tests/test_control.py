@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 import pytest
 
 from .fake import NODE_B, URL_A
@@ -253,6 +254,122 @@ async def test_uncertain_change_is_not_repeated(
     with pytest.raises(HomeAssistantError, match="TimeoutError"):
         await call(hass, "switch.turn_off", MAIN)
     assert len(fake.writes()) == 1
+
+
+async def test_domain_rules(hass: HomeAssistant, fake, setup) -> None:
+    """Everyone, one group or one device; the same choice replaces its own rule."""
+    await setup(allow_control=True)
+    allow, block, remove = (
+        f"telltaledns.{n}"
+        for n in ("allow_domain", "block_domain", "remove_domain_rule")
+    )
+    await call(hass, allow, MAIN, domain="Shop.Example.com.")
+    (everyone,) = fake.rules.values()
+    assert everyone == {
+        "action": "allow",
+        "domain": "shop.example.com",
+        "note": "Made from Home Assistant",
+    }
+    await call(
+        hass,
+        block,
+        KIDS,
+        domain="game.example.com",
+        duration={"minutes": 29, "seconds": 5},
+        note="Homework",
+    )
+    assert list(fake.rules.values())[1] == {
+        "action": "block",
+        "domain": "game.example.com",
+        "groups": ["kids"],
+        "forMinutes": 30,
+        "note": "Homework",
+    }
+    await call(hass, block, MAIN, domain="game.example.com", device="10.1.1.50")
+    # A device is narrower than its group, whichever switch was chosen.
+    assert list(fake.rules.values())[2]["devices"] == ["10.1.1.50"]
+    assert "groups" not in list(fake.rules.values())[2]
+
+    await call(hass, block, MAIN, domain="shop.example.com")
+    assert [r["action"] for r in fake.rules.values()] == ["block"] * 3
+    await call(hass, remove, KIDS, domain="GAME.example.com")
+    await call(hass, remove, MAIN, domain="game.example.com", device="10.1.1.50")
+    assert [r["domain"] for r in fake.rules.values()] == ["shop.example.com"]
+    with pytest.raises(HomeAssistantError, match="no such entry"):
+        await call(hass, remove, KIDS, domain="shop.example.com")
+    with pytest.raises(ServiceValidationError):
+        await call(hass, allow, "switch.group_kids_safe_search", domain="a.example")
+    for bad in ({"domain": " . "}, {"domain": "a.example", "duration": {"days": 400}}):
+        with pytest.raises(Exception, match=r"length|value must be"):
+            await call(hass, allow, MAIN, **bad)
+
+
+async def test_mute_anomalies(hass: HomeAssistant, fake, setup) -> None:
+    await setup(allow_control=True)
+    event = "event.telltaledns_device_anomaly"
+    mute, unmute = "telltaledns.mute_anomalies", "telltaledns.unmute_anomalies"
+    await call(
+        hass,
+        mute,
+        event,
+        kind=["reverse_sweep", "beacon"],
+        device=["10.1.1.50", "nas"],
+        duration={"days": 7},
+        note="Backups",
+    )
+    ((name, made),) = fake.mutes.items()
+    expires = dt_util.parse_datetime(made.pop("expires"))
+    assert abs(expires - dt_util.utcnow() - timedelta(days=7)) < timedelta(minutes=1)
+    assert made == {
+        "kinds": ["reverse_sweep", "beacon"],
+        "devices": ["10.1.1.50", "nas"],
+        "note": "Backups",
+    }
+    # The same mute in another order replaces the first, here without an end.
+    same = {"kind": ["beacon", "reverse_sweep"], "device": ["NAS", "10.1.1.50"]}
+    await call(hass, mute, event, **same)
+    assert list(fake.mutes) == [name]
+    assert "expires" not in fake.mutes[name]
+    await call(hass, mute, event, kind="dga", group="kids")
+    assert list(fake.mutes.values())[1]["groups"] == ["kids"]
+    await call(hass, unmute, event, **same)
+    assert [m["kinds"] for m in fake.mutes.values()] == [["dga"]]
+    with pytest.raises(ServiceValidationError, match="devices or groups"):
+        await call(hass, mute, event, kind="dga")
+    with pytest.raises(Exception, match="value must be one of"):
+        await call(hass, mute, event, kind="other", device="nas")
+
+
+async def test_mute_needs_control(hass: HomeAssistant, fake, setup) -> None:
+    """The event exists without control too."""
+    await setup()
+    with pytest.raises(ServiceValidationError, match="Let Home Assistant"):
+        await call(
+            hass,
+            "telltaledns.mute_anomalies",
+            "event.telltaledns_device_anomaly",
+            kind="dga",
+            device="nas",
+        )
+    assert fake.writes() == []
+
+
+async def test_flush_cache(hass: HomeAssistant, fake, setup) -> None:
+    await setup(allow_control=True)
+    button = "button.telltaledns_flush_cache"
+    await call(hass, "button.press", button)
+    assert fake.writes() == [("POST", "/cache/flush", {})]
+    fake.flush_errors = {"beta": "unreachable"}
+    with pytest.raises(HomeAssistantError, match="beta: unreachable"):
+        await call(hass, "button.press", button)
+
+
+async def test_chart_note(hass: HomeAssistant, fake, setup) -> None:
+    await setup(allow_control=True)
+    note = "notify.telltaledns_chart_note"
+    await call(hass, "notify.send_message", note, message="Router\n  restarted")
+    await call(hass, "notify.send_message", note, message="x" * 300)
+    assert fake.notes == ["Router restarted", "x" * 199 + "…"]
 
 
 async def test_whole_minutes() -> None:

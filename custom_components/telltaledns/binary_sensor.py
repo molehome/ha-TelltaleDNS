@@ -1,4 +1,4 @@
-"""Binary sensors: is each node serving, and is blocking on."""
+"""Binary sensors: is each node serving, is each upstream well, is blocking on."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -16,6 +17,7 @@ from .entity import (
     TelltaleEntity,
     TelltaleGroupEntity,
     TelltaleNodeEntity,
+    TelltaleUpstreamEntity,
     add_for_each,
     shares_label,
 )
@@ -35,6 +37,12 @@ async def async_setup_entry(
         async_add_entities,
         lambda: coordinator.data.nodes,
         lambda node: [TelltaleServing(coordinator, node)],
+    )
+    add_for_each(
+        coordinator,
+        async_add_entities,
+        lambda: coordinator.data.upstreams or {},
+        lambda name: [TelltaleUpstreamWell(coordinator, name)],
     )
     # With control allowed, blocking is a switch instead.
     if not coordinator.allow_control and coordinator.data.blocking is not None:
@@ -78,6 +86,22 @@ class TelltaleServing(TelltaleNodeEntity, BinarySensorEntity):
                 if r.get("node") in names
             ],
         }
+
+
+class TelltaleUpstreamWell(TelltaleUpstreamEntity, BinarySensorEntity):
+    """Whether TelltaleDNS trusts an upstream server to answer."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TelltaleCoordinator, name: str) -> None:
+        """Set up the entity."""
+        super().__init__(coordinator, name, "well")
+
+    @property
+    def is_on(self) -> bool:
+        """Off while it is set aside, and while it is being tried again."""
+        return self.upstream["breaker"] == "closed"
 
 
 class TelltaleBlockingState(TelltaleEntity, BinarySensorEntity):

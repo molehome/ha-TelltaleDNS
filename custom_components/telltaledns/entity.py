@@ -182,3 +182,26 @@ class TelltaleNodeEntity(CoordinatorEntity[TelltaleCoordinator]):
     def node_info(self) -> dict[str, Any]:
         """The cluster's view of the node; empty when standalone."""
         return self.coordinator.data.nodes.get(self._node_id, {})
+
+
+class TelltaleUpstreamEntity(TelltaleEntity):
+    """An entity of one upstream server, as the node that answered sees it."""
+
+    def __init__(self, coordinator: TelltaleCoordinator, name: str, key: str) -> None:
+        """Set up the entity."""
+        super().__init__(coordinator, f"upstream_{name}_{key}")
+        self._upstream = name
+        self._attr_translation_key = f"upstream_{key}"
+        self._attr_translation_placeholders = {"upstream": name}
+
+    @property
+    def available(self) -> bool:
+        """Whether the upstream is still configured."""
+        return super().available and self._upstream in (
+            self.coordinator.data.upstreams or {}
+        )
+
+    @property
+    def upstream(self) -> dict[str, Any]:
+        """The upstream as TelltaleDNS reports it."""
+        return (self.coordinator.data.upstreams or {})[self._upstream]

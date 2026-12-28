@@ -25,6 +25,7 @@ from .api import (
     TelltaleError,
     TelltaleForbiddenError,
     TelltaleNotFoundError,
+    entry_name,
 )
 from .const import (
     CONF_ALLOW_CONTROL,
@@ -60,6 +61,10 @@ class TelltaleData:
     groups: dict[str, dict[str, Any]] | None = None
     lists: dict[str, dict[str, Any]] | None = None
     anomalies: list[dict[str, Any]] | None = None
+    # By name, as the node that answered sees them.
+    upstreams: dict[str, dict[str, Any]] | None = None
+    # Alerts firing now. None also when the node that checks them can't be reached.
+    alerts: list[dict[str, Any]] | None = None
     # By node ID; empty on a standalone node.
     nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
     updates: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -174,6 +179,8 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
                 groups,
                 cluster,
                 anomalies,
+                upstreams,
+                alerts,
             ) = await asyncio.gather(
                 client.health(),
                 client.summary(),
@@ -181,6 +188,8 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
                 self._optional(client.groups()),
                 self._optional(client.cluster()),
                 self._optional(client.anomalies()),
+                self._optional(client.upstreams()),
+                self._optional(client.alerts()),
             )
             if slow:
                 info, lists = await asyncio.gather(
@@ -200,6 +209,8 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
             groups=_by(groups, "name"),
             lists=_by(lists, "name") if slow else self.data.lists,
             anomalies=anomalies,
+            upstreams=_by(upstreams, "name"),
+            alerts=alerts,
             nodes=_by(
                 [
                     n
@@ -300,14 +311,96 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         self, ids: list[str] | None = None, note: str | None = None
     ) -> None:
         """Mark the given anomalies, or every one that is waiting, as seen."""
-        if not self.allow_control:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="control_not_allowed"
-            )
+        self._require_control()
         if ids is None:
             ids = [a["id"] for a in (self.data.anomalies if self.data else None) or []]
         if ids:
             await self.async_change(self.client.acknowledge(ids, note))
+
+    async def async_mute(
+        self,
+        devices: list[str],
+        groups: list[str],
+        kinds: list[str],
+        duration: timedelta | None,
+        note: str | None,
+    ) -> None:
+        """Stop kinds of anomaly from counting for some devices or groups."""
+        name = self._mute_name(devices, groups, kinds)
+        mute: dict[str, Any] = {
+            "kinds": kinds,
+            "note": note or "Muted from Home Assistant",
+        }
+        if devices:
+            mute["devices"] = devices
+        if groups:
+            mute["groups"] = groups
+        if duration:
+            end = (dt_util.utcnow() + duration).replace(microsecond=0)
+            mute["expires"] = end.isoformat().replace("+00:00", "Z")
+        await self.async_change(self.client.set_mute(name, mute))
+
+    async def async_unmute(
+        self, devices: list[str], groups: list[str], kinds: list[str]
+    ) -> None:
+        """Remove the mute that was made for exactly these."""
+        name = self._mute_name(devices, groups, kinds)
+        await self.async_change(self.client.delete_mute(name))
+
+    def _mute_name(
+        self, devices: list[str], groups: list[str], kinds: list[str]
+    ) -> str:
+        self._require_control()
+        if not devices and not groups:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="mute_needs_a_target"
+            )
+        # Sorted: the order they were given in makes no difference.
+        return entry_name(
+            "mute",
+            *(f"device {d.lower()}" for d in sorted(devices, key=str.lower)),
+            *(f"group {g}" for g in sorted(groups)),
+            *sorted(kinds),
+        )
+
+    def _require_control(self) -> None:
+        if not self.allow_control:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="control_not_allowed"
+            )
+
+    async def async_set_rule(
+        self,
+        *,
+        action: str,
+        domain: str,
+        group: str | None,
+        device: str | None,
+        duration: timedelta | None,
+        note: str | None,
+    ) -> None:
+        """Allow or block a domain for everyone, one group or one device."""
+        rule: dict[str, Any] = {
+            "action": action,
+            "domain": domain,
+            "note": note or "Made from Home Assistant",
+        }
+        if device:
+            rule["devices"] = [device]
+        elif group is not None:
+            rule["groups"] = [group]
+        if duration:
+            # Whole minutes, rounded up.
+            rule["forMinutes"] = -int(-duration.total_seconds() // 60)
+        name = _rule_name(domain, group, device)
+        await self.async_change(self.client.set_rule(name, rule))
+
+    async def async_remove_rule(
+        self, domain: str, group: str | None, device: str | None
+    ) -> None:
+        """Remove the rule for this domain that was made here."""
+        name = _rule_name(domain, group, device)
+        await self.async_change(self.client.delete_rule(name))
 
     async def async_start_drill(
         self, node_id: str, seconds: int, group: str | None = None
@@ -333,6 +426,15 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
             raise _change_failed(err) from err
         self._slow_due = None
         await self.async_refresh()
+
+
+def _rule_name(domain: str, group: str | None, device: str | None) -> str:
+    """One rule for each domain and whom it is for, whether it allows or blocks."""
+    if device:
+        scope = f"device {device.lower()}"
+    else:
+        scope = "everyone" if group is None else f"group {group}"
+    return entry_name("rule", scope, domain)
 
 
 def _is_drill(window: dict[str, Any]) -> bool:

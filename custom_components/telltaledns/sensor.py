@@ -23,6 +23,7 @@ from .entity import (
     TelltaleEntity,
     TelltaleGroupEntity,
     TelltaleNodeEntity,
+    TelltaleUpstreamEntity,
     add_for_each,
 )
 
@@ -135,6 +136,12 @@ ANOMALIES = TelltaleSensorDescription(
     ),
 )
 
+ALERTS = TelltaleSensorDescription(
+    key="alerts",
+    state_class=SensorStateClass.MEASUREMENT,
+    value=lambda data: None if data.alerts is None else len(data.alerts),
+)
+
 PAUSED_UNTIL = TelltaleSensorDescription(
     key="paused_until",
     device_class=SensorDeviceClass.TIMESTAMP,
@@ -199,6 +206,15 @@ async def async_setup_entry(
     if data.blocking is not None:
         descriptions.append(PAUSED_UNTIL)
     async_add_entities(TelltaleSensor(coordinator, d) for d in descriptions)
+    # The same permission reads both, and only the alerts can be unknown for a while.
+    if data.upstreams is not None:
+        async_add_entities([TelltaleAlertsSensor(coordinator, ALERTS)])
+    add_for_each(
+        coordinator,
+        async_add_entities,
+        lambda: coordinator.data.upstreams or {},
+        lambda name: [TelltaleUpstreamLatency(coordinator, name)],
+    )
     if coordinator.top_lists:
         async_add_entities(TelltaleTopSensor(coordinator, kind) for kind in TOP_LISTS)
     add_for_each(
@@ -244,6 +260,45 @@ class TelltaleSensor(TelltaleEntity, SensorEntity):
             "reasons": [r["summary"] for r in health.get("reasons") or []],
             "nodes_not_answering": health.get("missingNodes") or [],
         }
+
+
+class TelltaleAlertsSensor(TelltaleSensor):
+    """How many of TelltaleDNS's own alerts are firing, and which."""
+
+    # They can name devices, nodes and domains: show them, but keep no history.
+    _unrecorded_attributes = frozenset({"alerts"})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The alerts."""
+        return {
+            "alerts": [
+                {key: alert.get(key) for key in ("rule", "subject", "summary")}
+                for alert in self.coordinator.data.alerts or []
+            ]
+        }
+
+
+class TelltaleUpstreamLatency(TelltaleUpstreamEntity, SensorEntity):
+    """How long an upstream server takes to answer."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MILLISECONDS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TelltaleCoordinator, name: str) -> None:
+        """Set up the sensor."""
+        super().__init__(coordinator, name, "latency")
+        self._attr_translation_key = "upstream_latency_each"
+
+    @property
+    def native_value(self) -> float | None:
+        """The smoothed answer time, once it has answered something."""
+        if self.upstream["requests"] <= self.upstream["failures"]:
+            return None
+        return self.upstream["latencyEwmaMs"]
 
 
 class TelltaleTopSensor(TelltaleEntity, SensorEntity):

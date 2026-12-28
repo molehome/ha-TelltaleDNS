@@ -16,7 +16,7 @@
           "backup_url": "Another node of the same cluster. Home Assistant uses it when the first can't be reached, so you still hear about it when that node dies.",
           "token": "In TelltaleDNS: Settings → API tokens.",
           "verify_ssl": "Turn this off only if TelltaleDNS uses a certificate you made yourself.",
-          "allow_control": "Adds controls for blocking, safe search, services, filter lists, anomalies and maintenance. You can change this later."
+          "allow_control": "Adds controls for blocking, safe search, services, filter lists, single domains, anomalies and maintenance. You can change this later."
         }
       },
       "reconfigure": {
@@ -119,6 +119,9 @@
           "on": "On",
           "off": "Paused"
         }
+      },
+      "upstream_well": {
+        "name": "Upstream {upstream}"
       }
     },
     "button": {
@@ -127,6 +130,9 @@
       },
       "acknowledge_anomalies": {
         "name": "Acknowledge anomalies"
+      },
+      "flush_cache": {
+        "name": "Flush cache"
       }
     },
     "event": {
@@ -294,6 +300,18 @@
             "name": "Top"
           }
         }
+      },
+      "alerts": {
+        "name": "Active alerts",
+        "unit_of_measurement": "alerts",
+        "state_attributes": {
+          "alerts": {
+            "name": "Alerts"
+          }
+        }
+      },
+      "upstream_latency_each": {
+        "name": "Upstream {upstream} latency"
       }
     },
     "switch": {
@@ -341,6 +359,11 @@
       "node_update": {
         "name": "Update"
       }
+    },
+    "notify": {
+      "chart_note": {
+        "name": "Chart note"
+      }
     }
   },
   "exceptions": {
@@ -361,6 +384,9 @@
     },
     "not_a_drill_switch": {
       "message": "Choose a TelltaleDNS failover drill switch for this action."
+    },
+    "mute_needs_a_target": {
+      "message": "Say which devices or groups to mute."
     }
   },
   "services": {
@@ -414,6 +440,122 @@
           "name": "Group",
           "description": "Stop answering only the devices of this group. Left out, everyone."
         }
+      }
+    },
+    "allow_domain": {
+      "name": "Allow domain",
+      "description": "Allows a domain even if a filter list blocks it. Choose the main blocking switch for everyone, or a group's.",
+      "fields": {
+        "domain": {
+          "name": "Domain",
+          "description": "The domain. Its subdomains are included."
+        },
+        "device": {
+          "name": "Device",
+          "description": "Only this device: its address, or the name you gave it in TelltaleDNS. A name TelltaleDNS got from your router doesn't work here. Left out, everyone or the group, as the switch says."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "From one minute to a year, after which it ends by itself. Left out, it stays until you remove it."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why. Shown in TelltaleDNS with every decision the rule makes."
+        }
+      }
+    },
+    "block_domain": {
+      "name": "Block domain",
+      "description": "Blocks a domain. Choose the main blocking switch for everyone, or a group's.",
+      "fields": {
+        "domain": {
+          "name": "Domain",
+          "description": "The domain. Its subdomains are included."
+        },
+        "device": {
+          "name": "Device",
+          "description": "Only this device: its address, or the name you gave it in TelltaleDNS. A name TelltaleDNS got from your router doesn't work here. Left out, everyone or the group, as the switch says."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "From one minute to a year, after which it ends by itself. Left out, it stays until you remove it."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why. Shown in TelltaleDNS with every decision the rule makes."
+        }
+      }
+    },
+    "remove_domain_rule": {
+      "name": "Remove domain rule",
+      "description": "Removes a rule made with Allow domain or Block domain, so that the filter lists decide again. Use the same switch, domain and device.",
+      "fields": {
+        "domain": {
+          "name": "Domain",
+          "description": "The domain. Its subdomains are included."
+        },
+        "device": {
+          "name": "Device",
+          "description": "The device the rule was made for, if it was made for one."
+        }
+      }
+    },
+    "mute_anomalies": {
+      "name": "Mute anomalies",
+      "description": "Stops kinds of anomaly from counting or alerting for some devices or groups. TelltaleDNS still records them. Mute only what you understand: a mute also hides the real thing.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "Which kinds of anomaly."
+        },
+        "device": {
+          "name": "Device",
+          "description": "Addresses, or names you gave devices in TelltaleDNS. Give at least one device or group."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Groups in TelltaleDNS."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "From one minute to a year, after which it ends by itself. Left out, it stays until you remove it."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why, for example \"the TV's monthly update\". Shown in TelltaleDNS."
+        }
+      }
+    },
+    "unmute_anomalies": {
+      "name": "Unmute anomalies",
+      "description": "Removes a mute made with Mute anomalies. Give the same kinds, devices and groups.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "Which kinds of anomaly."
+        },
+        "device": {
+          "name": "Device",
+          "description": "The same devices."
+        },
+        "group": {
+          "name": "Group",
+          "description": "The same groups."
+        }
+      }
+    }
+  },
+  "selector": {
+    "anomaly_kind": {
+      "options": {
+        "rate_spike": "Unusually many queries",
+        "domain_volume": "Unusually many queries to one domain",
+        "drift": "New domains for this device",
+        "beacon": "Regular check-ins to one domain",
+        "nxdomain_storm": "Many names that don't exist",
+        "dga": "Random-looking names",
+        "reverse_sweep": "Looking up many local addresses",
+        "chatty_loop": "Asking the same thing over and over"
       }
     }
   }

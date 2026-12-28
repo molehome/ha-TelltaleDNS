@@ -15,6 +15,12 @@
         "state": {
           "off": "mdi:shield-off"
         }
+      },
+      "upstream_well": {
+        "default": "mdi:cloud-check",
+        "state": {
+          "off": "mdi:cloud-alert"
+        }
       }
     },
     "button": {
@@ -23,6 +29,9 @@
       },
       "acknowledge_anomalies": {
         "default": "mdi:check-all"
+      },
+      "flush_cache": {
+        "default": "mdi:cached"
       }
     },
     "event": {
@@ -111,6 +120,12 @@
       },
       "top_blocked": {
         "default": "mdi:cancel"
+      },
+      "alerts": {
+        "default": "mdi:bell-alert"
+      },
+      "upstream_latency_each": {
+        "default": "mdi:timer-outline"
       }
     },
     "switch": {
@@ -144,6 +159,11 @@
           "on": "mdi:server-network-off"
         }
       }
+    },
+    "notify": {
+      "chart_note": {
+        "default": "mdi:note-plus"
+      }
     }
   },
   "services": {
@@ -158,6 +178,21 @@
     },
     "start_drill": {
       "service": "mdi:server-network-off"
+    },
+    "allow_domain": {
+      "service": "mdi:check-circle"
+    },
+    "block_domain": {
+      "service": "mdi:block-helper"
+    },
+    "remove_domain_rule": {
+      "service": "mdi:eraser"
+    },
+    "mute_anomalies": {
+      "service": "mdi:bell-off"
+    },
+    "unmute_anomalies": {
+      "service": "mdi:bell"
     }
   }
 }

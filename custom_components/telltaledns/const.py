@@ -40,7 +40,12 @@ READ_PLATFORMS: Final = [
     Platform.SENSOR,
     Platform.UPDATE,
 ]
-CONTROL_PLATFORMS: Final = [Platform.BUTTON, Platform.SELECT, Platform.SWITCH]
+CONTROL_PLATFORMS: Final = [
+    Platform.BUTTON,
+    Platform.NOTIFY,
+    Platform.SELECT,
+    Platform.SWITCH,
+]
 
 ANOMALY_KINDS: Final = [
     "rate_spike",
@@ -52,3 +57,9 @@ ANOMALY_KINDS: Final = [
     "reverse_sweep",
     "other",
 ]
+# What TelltaleDNS can mute. `chatty_loop` is only informational, so it has no event.
+MUTABLE_KINDS: Final = [k for k in ANOMALY_KINDS if k != "other"] + ["chatty_loop"]
+
+# A rule or mute that expires later than this might as well be permanent.
+MAX_EXPIRY: Final = timedelta(days=366)
+MAX_NOTE: Final = 200

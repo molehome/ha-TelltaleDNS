@@ -25,13 +25,31 @@ from .const import (
     CONTROL_PLATFORMS,
     DOMAIN,
     MAX_DRILL_SECONDS,
+    MAX_EXPIRY,
+    MAX_NOTE,
     MAX_PAUSE_MINUTES,
     MIN_DRILL_SECONDS,
+    MUTABLE_KINDS,
     READ_PLATFORMS,
     TOP_LISTS,
 )
 from .coordinator import TelltaleConfigEntry, TelltaleCoordinator
 from .entity import current_device_ids
+
+TEXT = vol.All(cv.string, vol.Strip, vol.Length(min=1))
+TEXTS = vol.All(cv.ensure_list, [TEXT])
+NOTE = vol.All(cv.string, vol.Length(min=1, max=MAX_NOTE))
+EXPIRY = vol.All(
+    cv.positive_time_period, vol.Range(min=timedelta(minutes=1), max=MAX_EXPIRY)
+)
+
+
+def _domain(value: str) -> str:
+    """Write a domain one way, so that its rule can be found again."""
+    return value.lower().rstrip(".")
+
+
+DOMAIN_NAME = vol.All(TEXT, _domain, vol.Length(min=1))
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -96,6 +114,55 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("note"): vol.All(cv.string, vol.Length(min=1, max=200)),
         },
         func="async_acknowledge_anomalies",
+    )
+    for action in ("allow_domain", "block_domain"):
+        service.async_register_platform_entity_service(
+            hass,
+            DOMAIN,
+            action,
+            entity_domain=SWITCH_DOMAIN,
+            schema={
+                vol.Required("domain"): DOMAIN_NAME,
+                vol.Optional("device"): TEXT,
+                vol.Optional("duration"): EXPIRY,
+                vol.Optional("note"): NOTE,
+            },
+            func=f"async_{action}",
+        )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "remove_domain_rule",
+        entity_domain=SWITCH_DOMAIN,
+        schema={vol.Required("domain"): DOMAIN_NAME, vol.Optional("device"): TEXT},
+        func="async_remove_domain_rule",
+    )
+    whose_anomalies = {
+        vol.Required("kind"): vol.All(
+            cv.ensure_list, vol.Length(min=1), [vol.In(MUTABLE_KINDS)]
+        ),
+        vol.Optional("device"): TEXTS,
+        vol.Optional("group"): TEXTS,
+    }
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "mute_anomalies",
+        entity_domain=EVENT_DOMAIN,
+        schema={
+            **whose_anomalies,
+            vol.Optional("duration"): EXPIRY,
+            vol.Optional("note"): NOTE,
+        },
+        func="async_mute_anomalies",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "unmute_anomalies",
+        entity_domain=EVENT_DOMAIN,
+        schema=whose_anomalies,
+        func="async_unmute_anomalies",
     )
     return True
 

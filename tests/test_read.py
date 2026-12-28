@@ -14,7 +14,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
 )
 
-from .fake import NODE_A, NODE_B, URL_A, URL_B, finding
+from .fake import NODE_A, NODE_B, URL_A, URL_B, finding, upstream
 
 
 async def tick(hass: HomeAssistant, freezer, seconds: int = 31) -> None:
@@ -43,7 +43,7 @@ async def test_read_only(hass: HomeAssistant, fake, setup) -> None:
     assert update.state == "on"
     assert update.attributes["supported_features"] == 0
     # Nothing that changes anything, and nothing was changed.
-    for domain in ("switch", "select", "button"):
+    for domain in ("switch", "select", "button", "notify"):
         assert not hass.states.async_entity_ids(domain)
     assert not fake.writes()
 
@@ -107,10 +107,12 @@ async def test_retry_at_start(hass: HomeAssistant, fake, setup) -> None:
 async def test_statistics_only_token(hass: HomeAssistant, fake, setup) -> None:
     """A token without config:read still gives statistics and health."""
     fake.forbidden = {"/groups", "/lists", "/services", "/config/entries"}
+    fake.forbidden |= {"/upstreams", "/alerts"}
     entry = await setup(allow_control=True, services=["tiktok"])
     assert entry.state is ConfigEntryState.LOADED
     assert value(hass, "sensor.telltaledns_health") == "healthy"
     assert not [e for e in hass.states.async_entity_ids() if "group_" in e]
+    assert hass.states.get("sensor.telltaledns_active_alerts") is None
 
 
 async def test_older_version(hass: HomeAssistant, fake, setup) -> None:
@@ -325,6 +327,10 @@ async def test_private_details_stay_out_of_history(
     )
     unrecorded = entity._state_info["unrecorded_attributes"]
     assert {"device", "address", "domain", "detail"} <= unrecorded
+    entity = hass.data["entity_components"]["sensor"].get_entity(
+        "sensor.telltaledns_active_alerts"
+    )
+    assert "alerts" in entity._state_info["unrecorded_attributes"]
 
 
 async def test_diagnostics(hass: HomeAssistant, hass_client, fake, setup) -> None:
@@ -332,7 +338,8 @@ async def test_diagnostics(hass: HomeAssistant, hass_client, fake, setup) -> Non
     result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     assert result["groups"] == 2
     assert result["anomalies"] == {"beacon": 1}
-    for secret in ("tt_1", "10.1.1", "example", "garden", "kids", "alpha", "c1"):
+    assert result["upstreams"] == {"closed": 1, "open": 1}
+    for secret in ("tt_1", "10.1.1", "example", "garden", "kids", "quad9", "c1"):
         assert secret not in str(result)
 
 
@@ -346,3 +353,43 @@ async def test_unload_and_switch_mode(hass: HomeAssistant, fake, setup) -> None:
     assert registry.async_get("switch.telltaledns_blocking") is None
     assert value(hass, "binary_sensor.telltaledns_blocking") == "on"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_upstreams(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup()
+    well, latency = (
+        "binary_sensor.telltaledns_upstream_quad9",
+        "sensor.telltaledns_upstream_quad9_latency",
+    )
+    assert (value(hass, well), value(hass, latency)) == ("on", "12.34")
+    # Set aside, and never answered: there is no time to show.
+    assert value(hass, "binary_sensor.telltaledns_upstream_spare") == "off"
+    assert value(hass, "sensor.telltaledns_upstream_spare_latency") == "unknown"
+    # An address can hold an account's ID.
+    assert "account-1234" not in str([s.as_dict() for s in hass.states.async_all()])
+    fake.upstreams[0]["breaker"] = "half_open"
+    fake.upstreams[1:] = [upstream("new")]
+    await tick(hass, freezer)
+    assert value(hass, well) == "off"
+    assert value(hass, "binary_sensor.telltaledns_upstream_spare") == "unavailable"
+    assert value(hass, "binary_sensor.telltaledns_upstream_new") == "on"
+
+
+async def test_alerts(hass: HomeAssistant, fake, setup, freezer) -> None:
+    await setup(backup=True)
+    alerts = "sensor.telltaledns_active_alerts"
+    assert value(hass, alerts) == "0"
+    alert = {"rule": "upstream-down", "subject": "quad9", "summary": "quad9 is down"}
+    fake.firing = [alert]
+    await tick(hass, freezer)
+    assert value(hass, alerts) == "1"
+    assert hass.states.get(alerts).attributes["alerts"] == [alert]
+    # The second address is the primary now: ask it.
+    fake.primary = URL_B
+    await tick(hass, freezer)
+    assert value(hass, alerts) == "1"
+    # Nobody who checks the rules can be reached: not the same as no alerts.
+    fake.primary = "http://10.1.1.3:8053"
+    await tick(hass, freezer)
+    assert value(hass, alerts) == "unknown"
+    assert value(hass, "sensor.telltaledns_health") == "healthy"

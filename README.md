@@ -20,6 +20,7 @@ _A dashboard you can build with it. Every device and number is made up._
 ## What you can do with it
 
 - **Pause blocking for just the TV**, for ten minutes, while everyone else stays protected.
+- **Unbreak one website for half an hour**, without turning off blocking for everything else.
 - **Block YouTube on the children's tablets** until homework is done, from any automation or dashboard.
 - **Get told when a camera starts contacting somewhere new**, using TelltaleDNS's own anomaly detection.
 - **Hear about a dead DNS server**, even when it's the one that sends TelltaleDNS's alerts.
@@ -58,13 +59,19 @@ Home Assistant signs in to TelltaleDNS with an API token. Make one just for Home
 | Permission | Needed for | Read only | With controls |
 | --- | --- | :-: | :-: |
 | `analytics:read` | Health, statistics, nodes, versions, anomalies, whether blocking is on, top lists | ✓ | ✓ |
-| `config:read` | Groups, filter lists and the services you can block | ✓ | ✓ |
+| `config:read` | Groups, filter lists, the services you can block, upstream servers and active alerts | ✓ | ✓ |
 | `ops:pause` | Pausing blocking | | ✓ |
 | `ops:anomalies` | Acknowledging anomalies | | ✓ |
 | `ops:maintenance` | Maintenance | | ✓ |
 | `config:write:groups` | Safe search, YouTube restriction and blocked services | | ✓ |
 | `config:write:lists` | Turning filter lists on and off | | ✓ |
+| `config:write:rules` | Allowing and blocking single domains | | ✓ |
+| `config:write:anomalies` | Muting anomalies | | ✓ |
+| `ops:cache` | Flushing the cache | | ✓ |
+| `ops:annotate` | Chart notes | | ✓ |
 | `ops:drill` | Failover drills | | Only if you want them |
+
+A control whose permission is missing says so when you use it; the others keep working.
 
 Don't tick `querylog:read`: this integration never reads the query log.
 
@@ -113,6 +120,8 @@ Most of it is read every 30 seconds; versions, filter lists and top lists every 
 | Statistics, last 24 hours | Queries, blocked, cache hits, active devices. More are there but turned off |
 | Latency | Typical time to answer from upstream |
 | Each node | Whether it's serving DNS, its query rate and failures, and its version |
+| Upstream servers | For each one, whether TelltaleDNS trusts it to answer, and how fast it is, [as one node sees it](#good-to-know) |
+| Active alerts | How many of TelltaleDNS's own alerts are firing. The `alerts` attribute says which |
 | Device anomaly | An event for each new finding, with the device, domain, an explanation and whether it's a repeat |
 | Blocking | Whether it's on, for everyone and for each group, and when a pause ends |
 
@@ -129,8 +138,12 @@ Most of it is read every 30 seconds; versions, filter lists and top lists every 
 | Blocking | A switch for everyone, and one for each group |
 | Safe search and YouTube restriction | For each group |
 | Block a service | For each group: pick services such as TikTok or Roblox in the options |
+| A single domain | [Allow or block it](#allow-or-block-a-domain), for everyone, a group or a device |
 | Filter lists | A switch for each, and a button to refresh them all |
 | Anomalies | Acknowledge one or all of them, so TelltaleDNS stops counting them |
+| Mute anomalies | [Stop the ones you understand](#mute-an-anomaly) from counting |
+| Cache | A button that makes every node forget its cached answers, for after a DNS change |
+| Chart note | Send it a message with `notify.send_message`, such as "Router restarted", and TelltaleDNS marks that moment on its charts. One line, 200 characters at most |
 | Maintenance | A switch for each node. It mutes alerts about the node, which keeps answering DNS |
 | Failover drill | A switch for each node of a cluster: the node [really stops answering](#good-to-know) for a minute. Turned off until you enable the entity |
 | Updates | Installs a new version, on native installs with an admin token. For Docker, pull the new image yourself |
@@ -146,9 +159,11 @@ It's off by default. Without it, the integration never sends a change.
 - **YouTube restriction needs safe search.** It's unavailable while safe search is off.
 - **Most anomalies need a learning period** in TelltaleDNS, 7 days by default. A burst of names that don't exist is reported from the start. Findings that already existed when Home Assistant started don't trigger the event.
 - **A failover drill takes DNS away on purpose.** It shows whether your devices switch to the other node. Devices without a second DNS server lose DNS until it ends, by itself after a minute (5 at most with the action), or when you turn the switch off. TelltaleDNS refuses one when no other node can answer, and allows one every 10 minutes. Try it on [one group](#actions) first; the report is on TelltaleDNS's Cluster page.
-- **Something that goes on is reported every hour.** TelltaleDNS raises a new finding for each hour a device stays unusual, and a lasting change may never become its new normal ([reported](https://github.com/paimonsoror/telltaledns/issues/251)). The event marks the same device, kind and domain as a `repeat` for 24 hours, and the phone notification skips repeats, so you hear about it once a day. To stop it altogether, mute that kind for the device in TelltaleDNS.
+- **Something that goes on is reported every hour.** TelltaleDNS raises a new finding for each hour a device stays unusual, and a lasting change may never become its new normal ([reported](https://github.com/paimonsoror/telltaledns/issues/251)). The event marks the same device, kind and domain as a `repeat` for 24 hours, and the phone notification skips repeats, so you hear about it once a day. To stop it altogether, [mute that kind for the device](#mute-an-anomaly).
 - **Installing updates from Home Assistant is the least tested part.** Automated tests cover it, but it hasn't yet been used on a real installation.
-- **Restarting Home Assistant can look like an anomaly.** It may look up the names of many local addresses as it starts, which TelltaleDNS can report as "Looking up many local addresses" from Home Assistant's own address. That's harmless: acknowledge it, or mute that kind for Home Assistant's address in TelltaleDNS.
+- **Restarting Home Assistant can look like an anomaly.** It may look up the names of many local addresses as it starts, which TelltaleDNS can report as "Looking up many local addresses" from Home Assistant's own address. That's harmless: acknowledge it, or [mute that kind](#mute-an-anomaly) for Home Assistant's address.
+- **Each node judges the upstream servers for itself.** You see the view of the node Home Assistant is connected to, which is the first address while that answers.
+- **Only the primary checks TelltaleDNS's alert rules.** Active alerts is unknown while neither address you entered is the primary.
 
 ## Privacy
 
@@ -156,7 +171,10 @@ It's off by default. Without it, the integration never sends a change.
 - It never reads the query log: which device looked up what stays in TelltaleDNS.
 - The top lists are off until you turn them on. They name your devices, and the domains your home looks up, but not which device looked up which. Anyone who can see your dashboards can see them. They're kept out of Home Assistant's history.
 - The anomaly event does name a device and a domain, so that you can use them in an automation. They're kept out of Home Assistant's history, though an automation's trace shows them. The latest one is stored so the event survives a restart.
+- Active alerts can name devices, nodes and domains. They're kept out of the history too, and an upstream server's address, which can hold an account ID, is never shown.
 - Diagnostics contain counts and settings only: no names, addresses, domains or token.
+
+**Download counts.** HACS downloads the integration from GitHub, which counts how often each release is fetched. We see only that total, never who, and use it to know roughly how many homes use this.
 
 ## Ready-made automations
 
@@ -176,6 +194,9 @@ The first one sends the device and domain through Apple's or Google's push servi
 | --- | --- | --- |
 | `telltaledns.pause_blocking` | A blocking switch | For a set time |
 | `telltaledns.acknowledge_anomalies` | The device anomaly event | Some findings, or all of them, with an optional note |
+| `telltaledns.allow_domain`, `telltaledns.block_domain` | A blocking switch | [For everyone, a group or a device](#allow-or-block-a-domain) |
+| `telltaledns.remove_domain_rule` | A blocking switch | Undoes either |
+| `telltaledns.mute_anomalies`, `telltaledns.unmute_anomalies` | The device anomaly event | [For some devices or groups](#mute-an-anomaly) |
 | `telltaledns.start_maintenance` | A maintenance switch | For a set time, with an optional reason |
 | `telltaledns.start_drill` | A failover drill switch | For 15 seconds to 5 minutes, for everyone or one group |
 
@@ -201,6 +222,46 @@ actions:
 
 Your entity names will differ: they follow your group and node names.
 
+### Allow or block a domain
+
+Use the main blocking switch for everyone, or a group's switch for that group. Add `device` for one device only. The domain's subdomains are included, and the rule beats every filter list.
+
+This script lets a shop work for half an hour:
+
+```yaml
+alias: Let the shop work
+sequence:
+  - action: telltaledns.allow_domain
+    target:
+      entity_id: switch.telltaledns_blocking
+    data:
+      domain: shop.example.com
+      duration: "00:30:00"
+```
+
+- Without `duration` the rule stays until you remove it, with `telltaledns.remove_domain_rule` and the same switch, domain and device.
+- Allowing a domain and then blocking it for the same people replaces the rule. A device's rule beats its group's, which beats everyone's.
+- `device` is an address, or a name you gave the device in TelltaleDNS. Names it got from your router don't work here.
+- `telltaledns.remove_domain_rule` only removes rules made from Home Assistant.
+
+### Mute an anomaly
+
+When you know why a device does something unusual, mute that kind for it:
+
+```yaml
+action: telltaledns.mute_anomalies
+target:
+  entity_id: event.telltaledns_device_anomaly
+data:
+  kind: reverse_sweep
+  device: 192.168.1.20
+  duration:
+    days: 30
+  note: The backup looks up every address
+```
+
+TelltaleDNS still records it, but it no longer counts as an anomaly or raises an alert. **A mute hides the real thing too**, so keep it to one kind and one device, and give it an end. `telltaledns.unmute_anomalies` with the same kinds, devices and groups removes it.
+
 ## Top devices on a dashboard
 
 Turn on **Show top devices and domains** in the integration's options, then add a **Markdown** card with this content. For domains, use `sensor.telltaledns_top_domains_24_hours` or `sensor.telltaledns_top_blocked_domains_24_hours`.
@@ -223,6 +284,7 @@ Turn on **Show top devices and domains** in the integration's options, then add 
 | **Can't reach TelltaleDNS at this address** | Open the address in a browser. It's the web page's address (port 8053 unless you changed it), not the DNS port |
 | **TelltaleDNS didn't make the change: …** | The rest of the message is TelltaleDNS's own reason, often a missing permission. [Which one?](#the-api-token) |
 | No groups or filter lists | Make a token with `config:read` |
+| Active alerts is unknown | Neither address you entered is the primary, or it can't be reached. Enter the primary as the address or the second node |
 | Top lists are unavailable | The token is limited to one group. Make one for **All groups** |
 | No failover drill switch | You need at least two nodes. Then enable the entity on the node's device page |
 | YouTube restriction is unavailable | Turn on safe search for that group |
@@ -231,7 +293,7 @@ For anything else, [open an issue](https://github.com/molehome/ha-TelltaleDNS/is
 
 ## Remove it
 
-Delete the integration under **Settings → Devices & services → TelltaleDNS → ⋮ → Delete**, then remove it in HACS and restart. Nothing changes in TelltaleDNS: pauses and maintenance end by themselves, and group or list settings you changed stay as they are. Revoke the API token there too.
+Delete the integration under **Settings → Devices & services → TelltaleDNS → ⋮ → Delete**, then remove it in HACS and restart. Nothing changes in TelltaleDNS: pauses and maintenance end by themselves, and group settings, list settings, domain rules and mutes you made stay until you remove them there. Revoke the API token there too.
 
 ## Development
 

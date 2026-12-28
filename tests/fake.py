@@ -45,6 +45,22 @@ def finding(ident: str, **extra: Any) -> dict[str, Any]:
     }
 
 
+def upstream(name: str, **extra: Any) -> dict[str, Any]:
+    """An upstream server. Its address can hold an account's ID."""
+    return {
+        "id": 1,
+        "name": name,
+        "endpoint": f"https://dns.example.com/account-1234/{name}",
+        "groups": ["default"],
+        "backupGroups": [],
+        "breaker": "closed",
+        "requests": 100,
+        "failures": 1,
+        "latencyEwmaMs": 12.34,
+        **extra,
+    }
+
+
 class Refused(Exception):
     """An error answer."""
 
@@ -87,6 +103,17 @@ class FakeTelltale:
         }
         self.maintenance: dict[str, dict[str, Any]] = {}
         self.refresh_ok = True
+        self.upstreams: list[dict[str, Any]] = [
+            upstream("quad9"),
+            upstream("spare", breaker="open", requests=4, failures=4),
+        ]
+        self.firing: list[dict[str, Any]] = []
+        # Only the primary checks the alert rules.
+        self.primary = URL_A
+        self.rules: dict[str, dict[str, Any]] = {}
+        self.mutes: dict[str, dict[str, Any]] = {}
+        self.notes: list[str] = []
+        self.flush_errors: dict[str, str] = {}
         self.top = {
             "clients": [
                 {"key": "10.1.1.50", "name": "garden-camera", "count": 90},
@@ -246,6 +273,16 @@ class FakeTelltale:
             case ["analytics", "anomalies"]:
                 assert query["acknowledged"] == "false"
                 return {"items": self.anomalies}
+            case ["upstreams"]:
+                return {"items": self.upstreams}
+            case ["alerts"]:
+                evaluating = self.origin == self.primary
+                return {
+                    "evaluating": evaluating,
+                    "firing": self.firing if evaluating else [],
+                    "deliveries": [],
+                    "maintenance": [],
+                }
             case ["services"]:
                 return {
                     "items": [
@@ -323,18 +360,40 @@ class FakeTelltale:
             case ["nodes", node, "update"]:
                 self.install["pending"] = {"to": data["to"]}
                 return {"node": node, "state": "requested"}
+            case ["cache", "flush"]:
+                assert data == {}
+                nodes = [
+                    {"node": n["site"], "error": self.flush_errors.get(n["site"])}
+                    for n in self.nodes.values()
+                ]
+                return {"totalRemoved": 3, "nodes": nodes}
+            case ["annotations"]:
+                assert 0 < len(data["text"]) <= 200
+                assert "\n" not in data["text"]
+                self.notes.append(data["text"])
+                return {"kind": "note", "text": data["text"]}
             case ["lists", name, "refresh"]:
                 return {"list": name, "ok": self.refresh_ok, "detail": "timed out"}
         raise Refused(404, f"no API route `{path}`")
 
     def delete(self, path: str, query: Any, data: Any, headers: Any) -> Any:
-        """End maintenance, or a drill."""
+        """End maintenance or a drill, or remove a rule or mute."""
+        section, name = path.strip("/").split("/")[:2]
+        if section in ("rules", "anomaly-mutes"):
+            entries = self.rules if section == "rules" else self.mutes
+            if name not in entries:
+                raise Refused(404, f"no such entry `{name}`")
+            del entries[name]
+            return {"applied": True}
         del self.maintenance[path.split("/")[2]]
         return {"active": False}
 
     def put(self, path: str, query: Any, data: Any, headers: Any) -> Any:
         """Replace a definition, as TelltaleDNS does: what isn't sent is gone."""
         section, name = path.strip("/").split("/")
+        if section in ("rules", "anomaly-mutes"):
+            (self.rules if section == "rules" else self.mutes)[name] = deepcopy(data)
+            return {"applied": True, "configVersion": self.version}
         entries = self.definitions[section.removesuffix("s")]
         dry = query.get("dryRun") == "true"
         before = deepcopy(entries.get(name))

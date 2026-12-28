@@ -14,6 +14,9 @@ For whoever works on this next. This repository is public: keep addresses, host 
 - **A drill is reported as maintenance** whose reason starts with "failover drill". `coordinator.py` tells them apart. The cluster view still says the node is ready while one runs.
 - **Drills don't hand over the primary role** (`handover: false`): only DNS is tested. TelltaleDNS refuses a second one within 10 minutes, so one test can run one drill.
 - **Top lists** can't be read with a token limited to a group (HTTP 400), so a failure there never fails the reading.
+- **Upstreams are one node's view.** `/upstreams` isn't merged over the cluster, so after a failover the numbers are the other node's.
+- **Only the primary knows the alerts.** Elsewhere `/alerts` says `evaluating: false` with an empty list, which must not be shown as "no alerts". `api.py` then asks the other address.
+- **Rules and mutes have a name made from what they're for** (`entry_name`), so making one again replaces it and removing one needs no list. Changing how that name is made would orphan the ones people have.
 - **Event listeners in tests** need `@callback`, or the order of events isn't guaranteed.
 - **Pinned test libraries** in `requirements_test.txt` match what Home Assistant 2026.10 pins. Run the tests in a clean environment before pushing: a missing one passes locally and fails on GitHub.
 
@@ -42,12 +45,18 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 
 - Read-only unless **Let Home Assistant make changes** is on.
 - Anything that names devices or domains stays out of the history, and the top lists and drills are off until wanted.
+- An upstream's endpoint is never shown: it can hold an account ID.
+- Releases carry `telltaledns.zip`, which HACS installs, so that GitHub counts downloads. The README says so. The integration itself reports nothing.
 - It never reads the query log, never follows redirects, and connects only to the addresses entered.
 - The name is spelled **TelltaleDNS**, as the project spells it. MIT licence.
 - Nobody releases, submits to HACS or contacts the maintainer without the owner's say-so.
+
+## Next
+
+**Relearn a device**, once TelltaleDNS 0.15.0 is out: `POST /api/v1/analytics/anomalies/relearn` makes it learn a device's usual traffic again, which is the lasting answer to the repeated findings above. It's in TelltaleDNS's main branch since 23 December 2026, but in no release up to 0.14.0. It uses `config:write:anomalies`, which mutes need already. Check the permission and the body against the released version before building.
 
 ## Releasing
 
 1. Set the version in `custom_components/telltaledns/manifest.json` and write `docs/releases/v<version>.md`.
 2. Push to `main`, and wait for Validate, Live test and CodeQL to pass.
-3. Run the **Release** workflow from the Actions tab. It tags `main` with the version in `manifest.json` and publishes the notes.
+3. Run the **Release** workflow from the Actions tab. It runs the checks and live tests again, tags `main` with the version in `manifest.json`, and publishes the notes with `telltaledns.zip`. Never create a release by hand: without that file nobody can install it.

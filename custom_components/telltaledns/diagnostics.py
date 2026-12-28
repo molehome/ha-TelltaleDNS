@@ -46,5 +46,9 @@ async def async_get_config_entry_diagnostics(
         "anomalies": None
         if data.anomalies is None
         else Counter(a["kind"] for a in data.anomalies),
+        "upstreams": None
+        if data.upstreams is None
+        else Counter(u["breaker"] for u in data.upstreams.values()),
+        "alerts": None if data.alerts is None else len(data.alerts),
         "blocking_readable": data.blocking is not None,
     }

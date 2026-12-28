@@ -1,4 +1,4 @@
-"""Buttons: download the filter lists now, and mark anomalies as seen."""
+"""Buttons: refresh the filter lists, acknowledge anomalies, flush the cache."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the buttons."""
     coordinator = entry.runtime_data
+    async_add_entities([TelltaleFlushCache(coordinator)])
     if coordinator.data.lists is not None:
         async_add_entities([TelltaleRefreshLists(coordinator)])
     if coordinator.data.anomalies is not None:
@@ -37,6 +38,20 @@ class TelltaleAcknowledge(TelltaleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Acknowledge them."""
         await self.coordinator.async_acknowledge()
+
+
+class TelltaleFlushCache(TelltaleEntity, ButtonEntity):
+    """Forgets every cached answer, on every node."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: TelltaleCoordinator) -> None:
+        """Set up the button."""
+        super().__init__(coordinator, "flush_cache")
+
+    async def async_press(self) -> None:
+        """Flush it."""
+        await self.coordinator.async_change(self.coordinator.client.flush_cache())
 
 
 class TelltaleRefreshLists(TelltaleEntity, ButtonEntity):

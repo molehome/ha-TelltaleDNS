@@ -60,3 +60,157 @@ acknowledge_anomalies:
       example: "The TV's monthly update"
       selector:
         text:
+
+allow_domain:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    domain:
+      required: true
+      example: "example.com"
+      selector:
+        text:
+    device:
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
+    duration:
+      required: false
+      example: "00:30:00"
+      selector:
+        duration:
+          enable_day: true
+    note:
+      required: false
+      example: "The shop needs it"
+      selector:
+        text:
+
+block_domain:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    domain:
+      required: true
+      example: "example.com"
+      selector:
+        text:
+    device:
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
+    duration:
+      required: false
+      example: "00:30:00"
+      selector:
+        duration:
+          enable_day: true
+    note:
+      required: false
+      example: "Homework time"
+      selector:
+        text:
+
+remove_domain_rule:
+  target:
+    entity:
+      integration: telltaledns
+      domain: switch
+  fields:
+    domain:
+      required: true
+      example: "example.com"
+      selector:
+        text:
+    device:
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
+
+mute_anomalies:
+  target:
+    entity:
+      integration: telltaledns
+      domain: event
+  fields:
+    kind:
+      required: true
+      example: "reverse_sweep"
+      selector:
+        select:
+          multiple: true
+          translation_key: anomaly_kind
+          options:
+            - rate_spike
+            - domain_volume
+            - drift
+            - beacon
+            - nxdomain_storm
+            - dga
+            - reverse_sweep
+            - chatty_loop
+    device:
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
+          multiple: true
+    group:
+      required: false
+      example: "kids"
+      selector:
+        text:
+          multiple: true
+    duration:
+      required: false
+      example: "00:30:00"
+      selector:
+        duration:
+          enable_day: true
+    note:
+      required: false
+      example: "The TV's monthly update"
+      selector:
+        text:
+
+unmute_anomalies:
+  target:
+    entity:
+      integration: telltaledns
+      domain: event
+  fields:
+    kind:
+      required: true
+      example: "reverse_sweep"
+      selector:
+        select:
+          multiple: true
+          translation_key: anomaly_kind
+          options:
+            - rate_spike
+            - domain_volume
+            - drift
+            - beacon
+            - nxdomain_storm
+            - dga
+            - reverse_sweep
+            - chatty_loop
+    device:
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
+          multiple: true
+    group:
+      required: false
+      example: "kids"
+      selector:
+        text:
+          multiple: true

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.event import EventEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -42,6 +44,28 @@ class TelltaleAnomaly(TelltaleEntity, EventEntity):
     ) -> None:
         """Mark anomalies as seen in TelltaleDNS."""
         await self.coordinator.async_acknowledge(finding_id, note)
+
+    async def async_mute_anomalies(
+        self,
+        kind: list[str],
+        device: list[str] | None = None,
+        group: list[str] | None = None,
+        duration: timedelta | None = None,
+        note: str | None = None,
+    ) -> None:
+        """Stop kinds of anomaly from counting for some devices or groups."""
+        await self.coordinator.async_mute(
+            device or [], group or [], kind, duration, note
+        )
+
+    async def async_unmute_anomalies(
+        self,
+        kind: list[str],
+        device: list[str] | None = None,
+        group: list[str] | None = None,
+    ) -> None:
+        """Remove a mute made with the action above."""
+        await self.coordinator.async_unmute(device or [], group or [], kind)
 
     @callback
     def _handle_coordinator_update(self) -> None:

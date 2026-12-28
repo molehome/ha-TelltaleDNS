@@ -9,6 +9,7 @@ on:
   schedule:
     - cron: "37 5 * * *"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

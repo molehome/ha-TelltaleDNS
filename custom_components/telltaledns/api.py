@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import hashlib
 import re
 from typing import Any
 from urllib.parse import quote
@@ -74,6 +75,15 @@ def normalise_url(value: str) -> str:
     if bare and url.explicit_port is None:
         url = url.with_port(DEFAULT_PORT)
     return str(url).rstrip("/")
+
+
+def entry_name(*parts: str) -> str:
+    """Return the name of a rule or mute made here, always the same for the same parts.
+
+    Making it again then replaces it, and it can be found again to remove it.
+    """
+    digest = hashlib.sha256("\0".join(parts).encode()).hexdigest()
+    return f"home-assistant-{digest[:16]}"
 
 
 class TelltaleClient:
@@ -195,10 +205,8 @@ class TelltaleClient:
         """
         names: dict[str, str] = {}
         for url in self._urls:
-            node = TelltaleClient(self._session, [url], "")
-            node._headers = self._headers
             try:
-                info = await node.info()
+                info = await self._only(url).info()
             except TelltaleError:
                 continue
             if node_id := (info.get("cluster") or {}).get("nodeId"):
@@ -207,6 +215,12 @@ class TelltaleClient:
                     name = URL(url).host or url
                 names[node_id] = name
         return names
+
+    def _only(self, url: str) -> TelltaleClient:
+        """A client for one address, with no other to fall back on."""
+        node = TelltaleClient(self._session, [url], "")
+        node._headers = self._headers
+        return node
 
     async def health(self) -> Json:
         """How the deployment is doing, and why."""
@@ -245,6 +259,29 @@ class TelltaleClient:
         return await self._items(
             "/stats/top", kind=kind, limit=str(limit), **{"from": "-24h"}
         )
+
+    async def upstreams(self) -> list[Json]:
+        """The servers the answering node asks, and how they are doing."""
+        return await self._items("/upstreams")
+
+    async def alerts(self) -> list[Json] | None:
+        """Alerts firing now, or None if no node that can be reached knows.
+
+        Only the primary checks the alert rules, and it may be the other address.
+        """
+        status = await self._get("/alerts")
+        if status.get("evaluating"):
+            return status.get("firing") or []
+        for url in self._urls:
+            if url == self.active_url:
+                continue
+            try:
+                status = await self._only(url)._get("/alerts")
+            except TelltaleError:
+                continue
+            if status.get("evaluating"):
+                return status.get("firing") or []
+        return None
 
     async def node_update(self, node: str) -> Json:
         """A node's version and update state."""
@@ -314,6 +351,37 @@ class TelltaleClient:
             if note:
                 body["note"] = note
             await self._request("POST", "/analytics/anomalies/acknowledge", body=body)
+
+    async def set_rule(self, name: str, rule: Json) -> None:
+        """Allow or block a domain, or replace the rule with this name."""
+        await self._request("PUT", f"/rules/{quote(name, safe='')}", body=rule)
+
+    async def delete_rule(self, name: str) -> None:
+        """Remove a rule: the filter lists decide again."""
+        await self._request("DELETE", f"/rules/{quote(name, safe='')}")
+
+    async def set_mute(self, name: str, mute: Json) -> None:
+        """Mute kinds of anomaly, or replace the mute with this name."""
+        await self._request("PUT", f"/anomaly-mutes/{quote(name, safe='')}", body=mute)
+
+    async def delete_mute(self, name: str) -> None:
+        """Remove a mute."""
+        await self._request("DELETE", f"/anomaly-mutes/{quote(name, safe='')}")
+
+    async def flush_cache(self) -> None:
+        """Forget every cached answer, on every node."""
+        result = await self._request("POST", "/cache/flush", body={})
+        failed = [
+            f"{node.get('node')}: {node['error']}"
+            for node in result.get("nodes") or []
+            if node.get("error")
+        ]
+        if failed:
+            raise TelltaleError("; ".join(failed))
+
+    async def add_note(self, text: str) -> None:
+        """Leave a note on TelltaleDNS's charts, at this moment."""
+        await self._request("POST", "/annotations", body={"text": text})
 
     async def edit_group(
         self, name: str, edit: Callable[[Json], None], *, priority: int | None = None

@@ -31,7 +31,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_socket import enable_socket
 
-from custom_components.telltaledns.const import DOMAIN
+from custom_components.telltaledns.const import DOMAIN, MUTABLE_KINDS
 
 from .test_control import call, enable
 from .test_read import value
@@ -219,6 +219,8 @@ def cluster(
         read = ["analytics:read", "config:read"]
         change = ["ops:pause", "ops:maintenance", "ops:anomalies", "ops:drill"]
         change += ["config:write:groups", "config:write:lists"]
+        change += ["config:write:rules", "config:write:anomalies"]
+        change += ["ops:cache", "ops:annotate"]
         tokens = {
             name: post("/tokens", {"name": name, **body}, session["csrfToken"])["token"]
             for name, body in {
@@ -369,6 +371,103 @@ async def test_control(
     assert value(hass, maintenance) == "on"
     await call(hass, "switch.turn_off", maintenance)
     assert value(hass, maintenance) == "off"
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+@pytest.mark.parametrize("token", ["chosen", "write"])
+async def test_domain_rules(
+    hass: HomeAssistant, socket_enabled, cluster, token: str
+) -> None:
+    """Rules decide before the lists, for whoever they are about, on both nodes."""
+    first, second, _ = cluster
+    entry = await connect(hass, cluster, token)
+    main, kids = "switch.telltaledns_blocking", "switch.group_kids_blocking"
+    allow, block, remove = (
+        f"telltaledns.{n}"
+        for n in ("allow_domain", "block_domain", "remove_domain_rule")
+    )
+    ads = {"domain": "ads.example.com"}
+    await call(hass, allow, kids, **ads, duration={"minutes": 30}, note="A test")
+    for node in (first, second):
+        await becomes(node, "ads.example.com", KID, REAL)
+        await becomes(node, "ads.example.com", OTHER, BLOCKED)
+    # Blocking it for the same group replaces that rule.
+    await call(hass, block, kids, **ads)
+    await becomes(second, "ads.example.com", KID, BLOCKED)
+    await call(hass, allow, main, **ads)
+    await becomes(second, "ads.example.com", OTHER, REAL)
+    await becomes(second, "ads.example.com", KID, BLOCKED)
+    # A device's rule wins from its group's.
+    await call(hass, allow, main, **ads, device=KID)
+    await becomes(second, "ads.example.com", KID, REAL)
+    for switch, whose in ((kids, {}), (main, {}), (main, {"device": KID})):
+        await call(hass, remove, switch, **ads, **whose)
+    for source in (KID, OTHER):
+        await becomes(second, "ads.example.com", source, BLOCKED)
+    with pytest.raises(HomeAssistantError, match="didn't make the change"):
+        await call(hass, remove, main, **ads)
+    with pytest.raises(HomeAssistantError, match="didn't make the change"):
+        await call(hass, allow, main, domain="not a domain")
+
+    await becomes(second, "sub.other.example.com", OTHER, REAL)
+    await call(hass, block, main, domain="other.example.com")
+    await becomes(second, "sub.other.example.com", OTHER, BLOCKED)
+    await call(hass, remove, main, domain="other.example.com")
+    await becomes(second, "sub.other.example.com", OTHER, REAL)
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+@pytest.mark.parametrize("token", ["chosen", "write"])
+async def test_mute_flush_and_note(
+    hass: HomeAssistant, socket_enabled, cluster, token: str
+) -> None:
+    """TelltaleDNS takes each of them, and has it afterwards."""
+    first = cluster[0]
+    entry = await connect(hass, cluster, token)
+    client = entry.runtime_data.client
+    event = "event.telltaledns_device_anomaly"
+
+    async def mutes() -> list[dict[str, Any]]:
+        items = await client._items("/config/entries", kind="anomaly_mute")
+        return [i["definition"] for i in items if i.get("definition")]
+
+    whose = {"kind": list(MUTABLE_KINDS), "device": [KID], "group": ["kids"]}
+    mute, unmute = "telltaledns.mute_anomalies", "telltaledns.unmute_anomalies"
+    await call(hass, mute, event, **whose, duration={"days": 7}, note="A test")
+    (made,) = await mutes()
+    assert made["devices"] == [KID]
+    assert made["groups"] == ["kids"]
+    assert set(made["kinds"]) == set(MUTABLE_KINDS)
+    assert made["expires"]
+    await call(hass, unmute, event, **whose)
+    assert await mutes() == []
+
+    lookup(first, "cached.example.org", OTHER)
+    looked = await client._get("/cache/lookup", name="cached.example.org")
+    assert "cached.example.org" in json.dumps(looked)
+    await call(hass, "button.press", "button.telltaledns_flush_cache")
+    result = await client._request("POST", "/cache/flush", body={})
+    assert result["totalRemoved"] == 0
+
+    text = f"Router restarted, {token}"
+    note = "notify.telltaledns_chart_note"
+    await call(hass, "notify.send_message", note, message=text)
+    notes = await client._items("/annotations")
+    assert text in {n.get("text") or n.get("summary") for n in notes}
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_upstreams_and_alerts(
+    hass: HomeAssistant, socket_enabled, cluster
+) -> None:
+    """Whichever node is asked: here the replica comes first."""
+    first, second, tokens = cluster
+    lookup(second, "upstream.example.org", OTHER)
+    turned = (second, first, tokens)
+    entry = await connect(hass, turned, "read", control=False)
+    assert value(hass, "binary_sensor.telltaledns_upstream_fake") == "on"
+    assert float(value(hass, "sensor.telltaledns_upstream_fake_latency")) >= 0
+    assert value(hass, "sensor.telltaledns_active_alerts").isdigit()
     await hass.config_entries.async_remove(entry.entry_id)
 
 
