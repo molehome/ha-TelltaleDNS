@@ -30,16 +30,15 @@ _A dashboard you can build with it. Every device and number is made up._
 You need Home Assistant 2026.10 or later, and TelltaleDNS 0.13.0 or later.
 
 1. In Home Assistant open **HACS** (or **Marketplace**, its name since Home Assistant 2026.11).
-2. If TelltaleDNS isn't listed there yet, open the menu ⋮ → **Custom repositories** and add `https://github.com/molehome/ha-TelltaleDNS` with type **Integration**.
-3. Find **TelltaleDNS**, select **Download**, then restart Home Assistant.
-4. Make an [API token](#the-api-token) in TelltaleDNS.
-5. Go to **Settings → Devices & services → Add integration → TelltaleDNS**, and enter the address and the token.
+2. Search for **TelltaleDNS**, select **Download**, then restart Home Assistant.
+3. Make an [API token](#the-api-token) in TelltaleDNS.
+4. Go to **Settings → Devices & services → Add integration → TelltaleDNS**, and enter the address and the token.
 
 | You're asked for | |
 | --- | --- |
 | Address | Where you open TelltaleDNS's web page, such as `http://192.168.1.2:8053` |
 | Second node | Optional: [another node of the same cluster](#more-than-one-node) |
-| API token | The one you made in step 4 |
+| API token | The one you made in step 3 |
 | Check the HTTPS certificate | Turn it off only for a certificate you made yourself |
 | Let Home Assistant make changes | Off by default. Turn it on for the controls; the token must allow changes too |
 
