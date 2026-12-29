@@ -48,6 +48,7 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 - An upstream's endpoint is never shown: it can hold an account ID.
 - Releases carry `telltaledns.zip`, which HACS installs, so that GitHub counts downloads. The README says so. The integration itself reports nothing.
 - It never reads the query log, never follows redirects, and connects only to the addresses entered.
+- In the Marketplace (HACS) by default since 29 December 2026 (hacs/default #16991). New releases reach it by themselves, with no further review. It shows the README inside the release, so a README fix reaches people there only with a new release.
 - The name is spelled **TelltaleDNS**, as the project spells it. MIT licence.
 - Nobody releases, submits to HACS or contacts the maintainer without the owner's say-so.
 
