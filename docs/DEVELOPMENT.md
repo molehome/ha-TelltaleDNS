@@ -18,7 +18,7 @@ For whoever works on this next. This repository is public: keep addresses, host 
 - **Only the primary knows the alerts.** Elsewhere `/alerts` says `evaluating: false` with an empty list, which must not be shown as "no alerts". `api.py` then asks the other address.
 - **Rules and mutes have a name made from what they're for** (`entry_name`), so making one again replaces it and removing one needs no list. Changing how that name is made would orphan the ones people have.
 - **Event listeners in tests** need `@callback`, or the order of events isn't guaranteed.
-- **Pinned test libraries** in `requirements_test.txt` match what Home Assistant 2026.10 pins. Run the tests in a clean environment before pushing: a missing one passes locally and fails on GitHub.
+- **Pinned test libraries** in `requirements_test.txt` match what Home Assistant 2026.10 pins. Run the tests in a clean environment before pushing: a missing one passes locally and fails on GitHub. Dependabot proposes updates to `ruff` and the GitHub Actions only; the pinned ones are on its ignore list in `.github/dependabot.yml`, so add any new pin there too.
 
 ## Working on it
 

@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Held at the versions Home Assistant pins: see requirements_test.txt.
+      # They move together, by hand, when the tests move to a newer Home Assistant.
+      - dependency-name: pytest-homeassistant-custom-component
+      - dependency-name: habluetooth
+      - dependency-name: bluetooth-auto-recovery
+      - dependency-name: PyNaCl
+      - dependency-name: PyTurboJPEG
+      - dependency-name: hassil
+      - dependency-name: gazetteer-matcher
+      - dependency-name: mutagen
+      - dependency-name: ha-ffmpeg
+      - dependency-name: pymicro-vad
+      - dependency-name: pyspeex-noise
