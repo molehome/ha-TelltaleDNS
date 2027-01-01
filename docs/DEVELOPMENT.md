@@ -54,10 +54,10 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 
 ## Next
 
-**Relearn a device**, once TelltaleDNS 0.15.0 is out: `POST /api/v1/analytics/anomalies/relearn` makes it learn a device's usual traffic again, which is the lasting answer to the repeated findings above. It's in TelltaleDNS's main branch since 23 December 2026, but in no release up to 0.14.0. It uses `config:write:anomalies`, which mutes need already. Check the permission and the body against the released version before building.
+Ideas and work for later go in [BACKLOG.md](BACKLOG.md), with the date. Most of it waits for TelltaleDNS 0.15.0.
 
 ## Releasing
 
-1. Set the version in `custom_components/telltaledns/manifest.json` and write `docs/releases/v<version>.md`.
+1. Set the version in `custom_components/telltaledns/manifest.json` and write `docs/releases/v<version>.md`. Delete what it finishes from `docs/BACKLOG.md`.
 2. Push to `main`, and wait for Validate, Live test and CodeQL to pass.
 3. Run the **Release** workflow from the Actions tab. It runs the checks and live tests again, tags `main` with the version in `manifest.json`, and publishes the notes with `telltaledns.zip`. Never create a release by hand: without that file nobody can install it.

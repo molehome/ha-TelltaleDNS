@@ -308,6 +308,6 @@ python scripts/fetch_telltale.py ./telltale
 TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 ```
 
-How the code is laid out, what to keep, and how to release: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+How the code is laid out, what to keep, and how to release: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). What is planned for later: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 [MIT licence](LICENSE). Report security problems [privately](SECURITY.md).
