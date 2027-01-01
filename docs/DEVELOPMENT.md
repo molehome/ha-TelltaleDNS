@@ -50,6 +50,7 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 - It never reads the query log, never follows redirects, and connects only to the addresses entered.
 - In the Marketplace (HACS) by default since 29 December 2026 (hacs/default #16991). New releases reach it by themselves, with no further review. It shows the README inside the release, so a README fix reaches people there only with a new release.
 - The name is spelled **TelltaleDNS**, as the project spells it. MIT licence.
+- **Version numbers** (the owner, 1 January 2027): releases stay small, 0.1.x, new features included. 1.0.0 comes when TelltaleDNS reaches its own 1.0.0.
 - Nobody releases, submits to HACS or contacts the maintainer without the owner's say-so.
 
 ## Next

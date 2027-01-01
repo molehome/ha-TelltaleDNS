@@ -10,7 +10,7 @@ When one is released, delete it. The release notes are the record.
 | 2 | [Switches for blocked services that were renamed or deleted](#2-switches-for-blocked-services-that-were-renamed-or-deleted) | 31 December 2026 | With 1 |
 | 3 | [Say that the SERVFAIL sensor may jump](#3-say-that-the-servfail-sensor-may-jump) | 31 December 2026 | With 1 |
 
-All three wait for TelltaleDNS 0.15.0 and go out together, probably as v0.2.0. They come from comparing its main branch on 31 December 2026 with 0.14.0, by reading the code and the API description. Our tests were not run against it. Nothing was found that breaks the integration.
+All three wait for TelltaleDNS 0.15.0 and go out together, probably as a small release (0.1.x, so 0.1.4 if nothing comes before it). They come from comparing its main branch on 31 December 2026 with 0.14.0, by reading the code and the API description. Our tests were not run against it. Nothing was found that breaks the integration.
 
 **First, once 0.15.0 is out:**
 - [ ] Compare its `docs/api/openapi.json` with 0.14.0's again. Details may have changed since.
