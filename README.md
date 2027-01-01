@@ -310,4 +310,6 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 
 How the code is laid out, what to keep, and how to release: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). What is planned for later: [docs/BACKLOG.md](docs/BACKLOG.md).
 
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md), which also says [how people are credited](CONTRIBUTING.md#credit).
+
 [MIT licence](LICENSE). Report security problems [privately](SECURITY.md).
