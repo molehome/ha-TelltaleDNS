@@ -53,7 +53,7 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 - It never reads the query log, never follows redirects, and connects only to the addresses entered.
 - In the Marketplace (HACS) by default since 29 December 2026 (hacs/default #16991). New releases reach it by themselves, with no further review. It shows the README inside the release, so a README fix reaches people there only with a new release.
 - The name is spelled **TelltaleDNS**, as the project spells it. MIT licence.
-- **Version numbers** (the owner, 1 January 2027): releases stay small, 0.1.x, new features included. 1.0.0 comes when TelltaleDNS reaches its own 1.0.0.
+- **Version numbers follow TelltaleDNS** (the owner, 2 January 2027; before that they were 0.1.x). The first two numbers are the TelltaleDNS version a release was made for, and the last one is ours. 0.1.4 was the release for 0.15 and would have been 0.15.0, so the next one is 0.15.1, and the first for TelltaleDNS 0.16 is 0.16.0. Ours can differ from theirs in the last number. Older TelltaleDNS versions keep working as the README says.
 - **When an issue or pull request is dealt with, suggest a credit** for the README's Contributors table. The owner says yes or no before anyone is added (1 January 2027). How: [CONTRIBUTING.md](../CONTRIBUTING.md#credit).
 - Nobody releases, submits to HACS or contacts the maintainer without the owner's say-so.
 
@@ -63,6 +63,6 @@ Ideas and work for later go in [BACKLOG.md](BACKLOG.md), with the date.
 
 ## Releasing
 
-1. Set the version in `custom_components/telltaledns/manifest.json` and write `docs/releases/v<version>.md`. Delete what it finishes from `docs/BACKLOG.md`.
+1. Set the version, [numbered after TelltaleDNS](#decisions-to-keep), in `custom_components/telltaledns/manifest.json` and write `docs/releases/v<version>.md`. Delete what it finishes from `docs/BACKLOG.md`.
 2. Push to `main`, and wait for Validate, Live test and CodeQL to pass.
 3. Run the **Release** workflow from the Actions tab. It runs the checks and live tests again, tags `main` with the version in `manifest.json`, and publishes the notes with `telltaledns.zip`. Never create a release by hand: without that file nobody can install it.

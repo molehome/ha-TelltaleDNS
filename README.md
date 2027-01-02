@@ -29,6 +29,8 @@ _A dashboard you can build with it. Every device and number is made up._
 
 You need Home Assistant 2026.10 or later, and TelltaleDNS 0.13.0 or later.
 
+From 0.15.1 on, the first two numbers of a version say which TelltaleDNS it was made for: 0.16.x is for TelltaleDNS 0.16, for example. Older TelltaleDNS versions keep working, without what is new in TelltaleDNS since.
+
 1. In Home Assistant open **HACS** (or **Marketplace**, its name since Home Assistant 2026.11).
 2. Search for **TelltaleDNS**, select **Download**, then restart Home Assistant.
 3. Make an [API token](#the-api-token) in TelltaleDNS.
