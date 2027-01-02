@@ -16,6 +16,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -26,6 +27,7 @@ from .api import (
     TelltaleForbiddenError,
     TelltaleIncompleteError,
     TelltaleNotFoundError,
+    check_relearn,
     entry_name,
 )
 from .const import (
@@ -36,8 +38,12 @@ from .const import (
     DEFAULT_PAUSE_MINUTES,
     DOMAIN,
     LOGGER,
+    MAX_FINDINGS,
+    RELEARN_HOURS,
+    RELEARNED_KINDS,
     SCAN_INTERVAL,
     SLOW_INTERVAL,
+    STORAGE_VERSION,
     TOP_LENGTH,
     TOP_LISTS,
 )
@@ -106,6 +112,11 @@ class TelltaleData:
         return windows[0] if windows else None
 
 
+def relearn_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Where the relearned devices are kept over a restart."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}", private=True)
+
+
 class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
     """Reads everything from one TelltaleDNS node or cluster."""
 
@@ -142,6 +153,9 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         # The device everything else hangs off; set before the platforms load.
         self.device_id = ""
         self._slow_due: datetime | None = None
+        self._store: Store[dict[str, Any]] = relearn_store(hass, entry.entry_id)
+        # Since and until when each relearned device is learning, by address.
+        self._relearns: dict[str, tuple[str, str]] = {}
         # None until the first reading: what is already there isn't new.
         self._seen_anomalies: dict[str, None] | None = None
         # When each device, kind and domain last had a finding that wasn't a repeat.
@@ -149,6 +163,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
 
     async def _async_setup(self) -> None:
         """Read what doesn't change while running."""
+        self._relearns = (await self._store.async_load() or {}).get("relearns", {})
         try:
             self.is_admin = (await self.client.me()).get("role") == "admin"
             self.node_names = await self.client.node_names()
@@ -373,7 +388,69 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
     async def async_relearn(self, device: str, note: str | None = None) -> None:
         """Have TelltaleDNS learn a device's usual traffic again."""
         self._require_control()
-        await self.async_change(self.client.relearn(device, note))
+
+        async def relearn() -> None:
+            result = await self.client.relearn(device, note)
+            if result.get("applied"):
+                # Also when only some nodes did it: there it is learning now.
+                await self._remember_relearn(device, result)
+            check_relearn(result)
+
+        await self.async_change(relearn())
+
+    async def _remember_relearn(self, device: str, result: dict[str, Any]) -> None:
+        """Keep until when a device is learning. TelltaleDNS doesn't tell afterwards."""
+        now = dt_util.utcnow().replace(microsecond=0)
+        hours = (result.get("quiet") or {}).get("rateSpikeHours") or RELEARN_HOURS
+        addresses = {
+            address
+            for node in result.get("nodes") or []
+            for address in node.get("devices") or []
+        } or {device}
+        times = (now.isoformat(), (now + timedelta(hours=hours)).isoformat())
+        self._relearns = {
+            **self._current_relearns(),
+            **dict.fromkeys(sorted(addresses), times),
+        }
+        await self._store.async_save({"relearns": self._relearns})
+
+    def _current_relearns(self) -> dict[str, tuple[str, str]]:
+        """Since and until when, by address, for the devices that are learning now."""
+        now = dt_util.utcnow()
+        return {
+            address: (since, until)
+            for address, (since, until) in self._relearns.items()
+            if (end := dt_util.parse_datetime(until)) and end > now
+        }
+
+    @property
+    def relearning(self) -> list[dict[str, str]]:
+        """The devices that were relearned from here and are still learning."""
+        return [
+            {"address": address, "since": since, "until": until}
+            for address, (since, until) in self._current_relearns().items()
+        ]
+
+    @property
+    def findings(self) -> list[dict[str, Any]]:
+        """The anomalies waiting to be acknowledged, newest first."""
+        relearns = self._current_relearns()
+        return [
+            {
+                "finding_id": finding["id"],
+                "device": finding.get("clientName") or finding["client"],
+                "address": finding["client"],
+                "kind": finding["kind"],
+                "domain": finding.get("domain"),
+                "detail": finding["detail"],
+                "started": finding["windowStart"],
+                "relearning_until": relearns[finding["client"]][1]
+                if finding["kind"] in RELEARNED_KINDS and finding["client"] in relearns
+                else None,
+            }
+            for finding in self.data.anomalies or []
+            if not finding.get("informational")
+        ][:MAX_FINDINGS]
 
     def _mute_name(
         self, devices: list[str], groups: list[str], kinds: list[str]

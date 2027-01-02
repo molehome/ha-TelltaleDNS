@@ -123,6 +123,7 @@ Most of it is read every 30 seconds; versions, filter lists and top lists every 
 | Each node | Whether it's serving DNS, its query rate and failures, and its version |
 | Upstream servers | For each one, whether TelltaleDNS trusts it to answer, and how fast it is, [as one node sees it](#good-to-know) |
 | Active alerts | How many of TelltaleDNS's own alerts are firing. The `alerts` attribute says which |
+| Unacknowledged anomalies | How many findings nobody has looked at yet. The `findings` attribute lists them, newest first and 50 at most, each with its device, address, kind, explanation and, after a relearn from Home Assistant, until when the device is learning again (`relearning_until`) |
 | Device anomaly | An event for each new finding, with the device, domain, an explanation and whether it's a repeat |
 | Blocking | Whether it's on, for everyone and for each group, and when a pause ends |
 
@@ -174,7 +175,7 @@ It's off by default. Without it, the integration never sends a change.
 - It never reads the query log: which device looked up what stays in TelltaleDNS.
 - The top lists are off until you turn them on. They name your devices, and the domains your home looks up, but not which device looked up which. Anyone who can see your dashboards can see them. They're kept out of Home Assistant's history.
 - The anomaly event does name a device and a domain, so that you can use them in an automation. They're kept out of Home Assistant's history, though an automation's trace shows them. The latest one is stored so the event survives a restart.
-- Active alerts can name devices, nodes and domains. They're kept out of the history too, and an upstream server's address, which can hold an account ID, is never shown.
+- Active alerts and the list of unacknowledged anomalies can name devices, nodes and domains. They're kept out of the history too, and an upstream server's address, which can hold an account ID, is never shown.
 - Diagnostics contain counts and settings only: no names, addresses, domains or token.
 
 **Download counts.** HACS downloads the integration from GitHub, which counts how often each release is fetched. We see only that total, never who, and use it to know roughly how many homes use this.
@@ -284,6 +285,8 @@ data:
 - **It's for a steady change.** Something that runs only now and then, such as a nightly job, is reported again afterwards: [mute it](#mute-an-anomaly) instead. Relearn while the device is doing its usual work, not while it's idle or off.
 - `device` is an address, such as the event's `address`, or a name you gave the device in TelltaleDNS. Names it got from your router don't work here.
 - Each node learns for itself. If one couldn't do it, the action says which: run it again once that node is back.
+
+**To see which devices are learning,** look at the `relearning` attribute of the sensor for unacknowledged anomalies: each address, since when and until when. TelltaleDNS doesn't report this, so it only knows of devices relearned from Home Assistant, not on TelltaleDNS's own page.
 
 There is no button for this in the phone notification on purpose: it deserves a look first.
 

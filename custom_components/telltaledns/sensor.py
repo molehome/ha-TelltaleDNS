@@ -202,7 +202,7 @@ async def async_setup_entry(
     data = coordinator.data
     descriptions = list(SENSORS)
     if data.anomalies is not None:
-        descriptions.append(ANOMALIES)
+        async_add_entities([TelltaleAnomaliesSensor(coordinator, ANOMALIES)])
     if data.blocking is not None:
         descriptions.append(PAUSED_UNTIL)
     async_add_entities(TelltaleSensor(coordinator, d) for d in descriptions)
@@ -259,6 +259,21 @@ class TelltaleSensor(TelltaleEntity, SensorEntity):
         return {
             "reasons": [r["summary"] for r in health.get("reasons") or []],
             "nodes_not_answering": health.get("missingNodes") or [],
+        }
+
+
+class TelltaleAnomaliesSensor(TelltaleSensor):
+    """How many anomalies nobody has acknowledged, and which."""
+
+    # They name devices and domains: show them, but keep no history.
+    _unrecorded_attributes = frozenset({"findings", "relearning"})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The anomalies, and the devices that are learning again."""
+        return {
+            "findings": self.coordinator.findings,
+            "relearning": self.coordinator.relearning,
         }
 
 

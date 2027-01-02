@@ -331,6 +331,11 @@ async def test_private_details_stay_out_of_history(
         "sensor.telltaledns_active_alerts"
     )
     assert "alerts" in entity._state_info["unrecorded_attributes"]
+    entity = hass.data["entity_components"]["sensor"].get_entity(
+        "sensor.telltaledns_unacknowledged_anomalies"
+    )
+    unrecorded = entity._state_info["unrecorded_attributes"]
+    assert {"findings", "relearning"} <= unrecorded
 
 
 async def test_diagnostics(hass: HomeAssistant, hass_client, fake, setup) -> None:

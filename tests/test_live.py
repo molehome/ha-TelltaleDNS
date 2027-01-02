@@ -574,6 +574,9 @@ async def test_anomaly(hass: HomeAssistant, socket_enabled, cluster) -> None:
     assert found["address"].startswith(KID)
     assert found["detail"]
     assert value(hass, count) == "1"
+    (waiting,) = hass.states.get(count).attributes["findings"]
+    assert waiting["finding_id"] == found["finding_id"]
+    assert waiting["kind"] == "nxdomain_storm"
     await call(
         hass,
         "telltaledns.acknowledge_anomalies",

@@ -60,6 +60,14 @@ ANOMALY_KINDS: Final = [
 # What TelltaleDNS can mute. `chatty_loop` is only informational, so it has no event.
 MUTABLE_KINDS: Final = [k for k in ANOMALY_KINDS if k != "other"] + ["chatty_loop"]
 
+# What a relearn resets, and so keeps quiet for a while.
+RELEARNED_KINDS: Final = ["rate_spike", "domain_volume", "drift"]
+# TelltaleDNS's own time until an hour of the day is judged again, if it doesn't say.
+RELEARN_HOURS: Final = 72
+STORAGE_VERSION: Final = 1
+# The newest findings are enough to act on, and keep the state small.
+MAX_FINDINGS: Final = 50
+
 # A rule or mute that expires later than this might as well be permanent.
 MAX_EXPIRY: Final = timedelta(days=366)
 MAX_NOTE: Final = 200

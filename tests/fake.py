@@ -353,8 +353,16 @@ class FakeTelltale:
                 self.relearned.append(deepcopy(data))
                 return {
                     "applied": self.has_baselines,
+                    "quiet": {"rateSpikeHours": 72},
                     "nodes": [
-                        {"node": n["site"], **self.relearn_says.get(n["site"], {})}
+                        {
+                            "node": n["site"],
+                            # A name stands for every address the device has.
+                            "devices": ["10.1.1.60", "10.1.1.61"]
+                            if data["client"] == "nas"
+                            else [data["client"]],
+                            **self.relearn_says.get(n["site"], {}),
+                        }
                         for n in self.nodes.values()
                     ],
                 }

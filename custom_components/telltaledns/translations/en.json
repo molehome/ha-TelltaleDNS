@@ -236,7 +236,15 @@
       },
       "anomalies": {
         "name": "Unacknowledged anomalies",
-        "unit_of_measurement": "anomalies"
+        "unit_of_measurement": "anomalies",
+        "state_attributes": {
+          "findings": {
+            "name": "Findings"
+          },
+          "relearning": {
+            "name": "Relearning"
+          }
+        }
       },
       "group_queries": {
         "name": "Queries (24 hours)",

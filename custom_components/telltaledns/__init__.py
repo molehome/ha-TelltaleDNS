@@ -33,7 +33,7 @@ from .const import (
     READ_PLATFORMS,
     TOP_LISTS,
 )
-from .coordinator import TelltaleConfigEntry, TelltaleCoordinator
+from .coordinator import TelltaleConfigEntry, TelltaleCoordinator, relearn_store
 from .entity import current_device_ids
 
 TEXT = vol.All(cv.string, vol.Strip, vol.Length(min=1))
@@ -234,6 +234,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: TelltaleConfigEntry) ->
     return await hass.config_entries.async_unload_platforms(
         entry, _platforms(entry.runtime_data.allow_control)
     )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: TelltaleConfigEntry) -> None:
+    """Forget which devices were relearned."""
+    await relearn_store(hass, entry.entry_id).async_remove()
 
 
 async def async_remove_config_entry_device(

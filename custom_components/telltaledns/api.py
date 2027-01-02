@@ -106,6 +106,17 @@ def _check_nodes(result: Json, *fields: str) -> None:
         raise TelltaleIncompleteError("; ".join(failed))
 
 
+def check_relearn(result: Json) -> None:
+    """Raise if not every node relearned the device."""
+    # A node that did only part of it says so in a warning.
+    _check_nodes(result, "error", "warning")
+    if not result.get("applied"):
+        raise TelltaleError(
+            "No node has learned this device's usual traffic yet, so there is "
+            "nothing to relearn"
+        )
+
+
 def entry_name(*parts: str) -> str:
     """Return the name of a rule or mute made here, always the same for the same parts.
 
@@ -397,13 +408,16 @@ class TelltaleClient:
         """Remove a mute."""
         await self._request("DELETE", f"/anomaly-mutes/{quote(name, safe='')}")
 
-    async def relearn(self, device: str, note: str | None = None) -> None:
-        """Have every node learn a device's usual traffic again."""
+    async def relearn(self, device: str, note: str | None = None) -> Json:
+        """Have every node learn a device's usual traffic again.
+
+        Returns what each did. `check_relearn` says whether that was all of it.
+        """
         body: Json = {"client": device}
         if note:
             body["note"] = note
         try:
-            result = await self._request(
+            return await self._request(
                 "POST", "/analytics/anomalies/relearn", body=body
             )
         except TelltaleNotFoundError as err:
@@ -413,13 +427,6 @@ class TelltaleClient:
                     f"Relearning a device needs TelltaleDNS {RELEARN_VERSION} or later"
                 ) from err
             raise
-        # A node that did only part of it says so in a warning.
-        _check_nodes(result, "error", "warning")
-        if not result.get("applied"):
-            raise TelltaleError(
-                "No node has learned this device's usual traffic yet, so there is "
-                "nothing to relearn"
-            )
 
     async def flush_cache(self) -> None:
         """Forget every cached answer, on every node."""

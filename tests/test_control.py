@@ -12,7 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
 
-from .fake import NODE_B, URL_A
+from .fake import NODE_B, URL_A, finding
 from .test_read import tick, value
 
 
@@ -388,6 +388,70 @@ async def test_relearn_on_some_nodes_only(
             "event.telltaledns_device_anomaly",
             device="10.1.1.50",
         )
+
+
+async def test_findings_and_relearning(
+    hass: HomeAssistant, fake, setup, freezer
+) -> None:
+    """Each waiting finding, and which devices are learning again."""
+    entry = await setup(allow_control=True)
+    sensor = "sensor.telltaledns_unacknowledged_anomalies"
+    fake.anomalies = [
+        finding("spike", kind="rate_spike", domain=None),
+        finding("see", kind="chatty_loop", informational=True),
+        finding("beacon"),
+        finding("other", kind="drift", client="10.1.1.60", clientName=None),
+    ]
+    await tick(hass, freezer)
+
+    def shown() -> dict[str, str | None]:
+        found = hass.states.get(sensor).attributes["findings"]
+        return {f["finding_id"]: f["relearning_until"] for f in found}
+
+    assert shown() == {"spike": None, "beacon": None, "other": None}
+    assert hass.states.get(sensor).attributes["relearning"] == []
+    first = hass.states.get(sensor).attributes["findings"][0]
+    assert first["device"] == "garden-camera"
+    assert first["address"] == "10.1.1.50"
+    assert first["kind"] == "rate_spike"
+
+    event, relearn = "event.telltaledns_device_anomaly", "telltaledns.relearn_device"
+    await call(hass, relearn, event, device="10.1.1.50")
+    until = (dt_util.utcnow().replace(microsecond=0) + timedelta(hours=72)).isoformat()
+    # Only for the kinds that it resets.
+    assert shown() == {"spike": until, "beacon": None, "other": None}
+    # It did reach one node.
+    fake.relearn_says = {"beta": {"error": "unreachable"}}
+    with pytest.raises(HomeAssistantError, match="beta: unreachable"):
+        await call(hass, relearn, event, device="nas")
+    await tick(hass, freezer)
+    assert shown()["other"] is not None
+
+    # Kept over a restart, until it is over.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert shown()["spike"] == until
+    addresses = [d["address"] for d in hass.states.get(sensor).attributes["relearning"]]
+    assert addresses == ["10.1.1.50", "10.1.1.60", "10.1.1.61"]
+    await tick(hass, freezer, 73 * 3600)
+    assert shown() == {"spike": None, "beacon": None, "other": None}
+    assert hass.states.get(sensor).attributes["relearning"] == []
+
+
+async def test_relearn_that_did_nothing_is_not_kept(
+    hass: HomeAssistant, fake, setup
+) -> None:
+    await setup(allow_control=True)
+    fake.has_baselines = False
+    with pytest.raises(HomeAssistantError):
+        await call(
+            hass,
+            "telltaledns.relearn_device",
+            "event.telltaledns_device_anomaly",
+            device="10.1.1.50",
+        )
+    state = hass.states.get("sensor.telltaledns_unacknowledged_anomalies")
+    assert state.attributes["relearning"] == []
 
 
 async def test_relearn_needs_a_newer_version(hass: HomeAssistant, fake, setup) -> None:
