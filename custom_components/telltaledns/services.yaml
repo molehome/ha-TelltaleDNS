@@ -214,3 +214,20 @@ unmute_anomalies:
       selector:
         text:
           multiple: true
+
+relearn_device:
+  target:
+    entity:
+      integration: telltaledns
+      domain: event
+  fields:
+    device:
+      required: true
+      example: "192.168.1.50"
+      selector:
+        text:
+    note:
+      required: false
+      example: "New backup job since Monday"
+      selector:
+        text:

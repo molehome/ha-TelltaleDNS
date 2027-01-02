@@ -67,6 +67,10 @@ class TelltaleAnomaly(TelltaleEntity, EventEntity):
         """Remove a mute made with the action above."""
         await self.coordinator.async_unmute(device or [], group or [], kind)
 
+    async def async_relearn_device(self, device: str, note: str | None = None) -> None:
+        """Learn a device's usual traffic again, after it changed for good."""
+        await self.coordinator.async_relearn(device, note)
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Fire for each finding that is new in this reading."""

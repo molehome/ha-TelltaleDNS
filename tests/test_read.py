@@ -276,12 +276,12 @@ async def test_shared_site_blames_the_right_node(
 
 async def test_version_after_upgrade(hass: HomeAssistant, fake, setup, freezer) -> None:
     entry = await setup()
-    fake.nodes[NODE_B]["version"] = "0.14.0"
+    fake.nodes[NODE_B]["version"] = "0.16.0"
     await tick(hass, freezer)
     device = dr.async_get(hass).async_get_device_by_identifier(
         ("telltaledns", f"{entry.entry_id}_node_{NODE_B}"), entry.entry_id
     )
-    assert device.sw_version == "0.14.0"
+    assert device.sw_version == "0.16.0"
     assert value(hass, "update.node_beta_update") == "off"
 
 

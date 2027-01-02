@@ -193,6 +193,9 @@
     },
     "unmute_anomalies": {
       "service": "mdi:bell"
+    },
+    "relearn_device": {
+      "service": "mdi:school"
     }
   }
 }

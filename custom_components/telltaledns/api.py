@@ -16,6 +16,7 @@ from aiohttp import (
     ClientSession,
     ClientTimeout,
 )
+from awesomeversion import AwesomeVersion, AwesomeVersionException
 from yarl import URL
 
 from .const import DEFAULT_PORT
@@ -25,6 +26,7 @@ READ_TIMEOUT = ClientTimeout(total=20, connect=5)
 WRITE_TIMEOUT = ClientTimeout(total=60, connect=5)
 CONFLICT_RETRIES = 3
 MAX_ACKNOWLEDGE = 1000
+RELEARN_VERSION = "0.15.0"
 
 type Json = dict[str, Any]
 
@@ -56,6 +58,10 @@ class TelltaleConflictError(TelltaleError):
     """The configuration changed while it was being edited."""
 
 
+class TelltaleIncompleteError(TelltaleError):
+    """Some nodes did what was asked, and others didn't, or not all of it."""
+
+
 class TelltaleRateLimitError(TelltaleError):
     """The API token has made too many requests."""
 
@@ -75,6 +81,29 @@ def normalise_url(value: str) -> str:
     if bare and url.explicit_port is None:
         url = url.with_port(DEFAULT_PORT)
     return str(url).rstrip("/")
+
+
+def _before(info: Json, version: str) -> bool:
+    """Whether the node that answered runs a version older than this one."""
+    try:
+        return AwesomeVersion(info.get("version") or "") < AwesomeVersion(version)
+    except AwesomeVersionException:
+        return False
+
+
+def _check_nodes(result: Json, *fields: str) -> None:
+    """Raise if a node says in one of these fields that it didn't do it all.
+
+    The request itself succeeds even then.
+    """
+    failed = [
+        f"{node.get('node') or 'this node'}: {node[field]}"
+        for node in result.get("nodes") or []
+        for field in fields
+        if node.get(field)
+    ]
+    if failed:
+        raise TelltaleIncompleteError("; ".join(failed))
 
 
 def entry_name(*parts: str) -> str:
@@ -368,16 +397,33 @@ class TelltaleClient:
         """Remove a mute."""
         await self._request("DELETE", f"/anomaly-mutes/{quote(name, safe='')}")
 
+    async def relearn(self, device: str, note: str | None = None) -> None:
+        """Have every node learn a device's usual traffic again."""
+        body: Json = {"client": device}
+        if note:
+            body["note"] = note
+        try:
+            result = await self._request(
+                "POST", "/analytics/anomalies/relearn", body=body
+            )
+        except TelltaleNotFoundError as err:
+            # An unknown device is a 404 too: only the version tells them apart.
+            if _before(await self.info(), RELEARN_VERSION):
+                raise TelltaleError(
+                    f"Relearning a device needs TelltaleDNS {RELEARN_VERSION} or later"
+                ) from err
+            raise
+        # A node that did only part of it says so in a warning.
+        _check_nodes(result, "error", "warning")
+        if not result.get("applied"):
+            raise TelltaleError(
+                "No node has learned this device's usual traffic yet, so there is "
+                "nothing to relearn"
+            )
+
     async def flush_cache(self) -> None:
         """Forget every cached answer, on every node."""
-        result = await self._request("POST", "/cache/flush", body={})
-        failed = [
-            f"{node.get('node')}: {node['error']}"
-            for node in result.get("nodes") or []
-            if node.get("error")
-        ]
-        if failed:
-            raise TelltaleError("; ".join(failed))
+        _check_nodes(await self._request("POST", "/cache/flush", body={}), "error")
 
     async def add_note(self, text: str) -> None:
         """Leave a note on TelltaleDNS's charts, at this moment."""

@@ -164,6 +164,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=whose_anomalies,
         func="async_unmute_anomalies",
     )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "relearn_device",
+        entity_domain=EVENT_DOMAIN,
+        schema={vol.Required("device"): TEXT, vol.Optional("note"): NOTE},
+        func="async_relearn_device",
+    )
     return True
 
 

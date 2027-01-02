@@ -205,7 +205,7 @@ async def test_install_update(hass: HomeAssistant, fake, setup) -> None:
     fake.install = {"install": "native", "enabled": True}
     await setup(allow_control=True)
     await call(hass, "update.install", "update.node_beta_update")
-    assert fake.writes()[-1][1:] == (f"/nodes/{NODE_B}/update", {"to": "0.14.0"})
+    assert fake.writes()[-1][1:] == (f"/nodes/{NODE_B}/update", {"to": "0.16.0"})
     assert hass.states.get("update.node_beta_update").attributes["in_progress"]
 
 
@@ -352,6 +352,109 @@ async def test_mute_needs_control(hass: HomeAssistant, fake, setup) -> None:
             device="nas",
         )
     assert fake.writes() == []
+
+
+async def test_relearn_device(hass: HomeAssistant, fake, setup) -> None:
+    await setup(allow_control=True)
+    event = "event.telltaledns_device_anomaly"
+    relearn = "telltaledns.relearn_device"
+    await call(hass, relearn, event, device=" 10.1.1.50 ", note="New backup job")
+    await call(hass, relearn, event, device="nas")
+    assert fake.relearned == [
+        {"client": "10.1.1.50", "note": "New backup job"},
+        {"client": "nas"},
+    ]
+    # A name from the router isn't one TelltaleDNS takes. Its own words say so.
+    with pytest.raises(HomeAssistantError, match=r"no such device\. Use its address"):
+        await call(hass, relearn, event, device="garden-camera")
+    with pytest.raises(Exception, match="length"):
+        await call(hass, relearn, event, device=" ")
+    fake.has_baselines = False
+    with pytest.raises(HomeAssistantError, match="nothing to relearn"):
+        await call(hass, relearn, event, device="10.1.1.50")
+
+
+@pytest.mark.parametrize("field", ["error", "warning"])
+async def test_relearn_on_some_nodes_only(
+    hass: HomeAssistant, fake, setup, field: str
+) -> None:
+    """The request succeeds, so each node has to be looked at."""
+    await setup(allow_control=True)
+    fake.relearn_says = {"beta": {field: "not saved"}}
+    with pytest.raises(HomeAssistantError, match=r"Not every .*beta: not saved"):
+        await call(
+            hass,
+            "telltaledns.relearn_device",
+            "event.telltaledns_device_anomaly",
+            device="10.1.1.50",
+        )
+
+
+async def test_relearn_needs_a_newer_version(hass: HomeAssistant, fake, setup) -> None:
+    fake.node_version = "0.14.0"
+    await setup(allow_control=True)
+    with pytest.raises(HomeAssistantError, match=r"needs TelltaleDNS 0\.15\.0"):
+        await call(
+            hass,
+            "telltaledns.relearn_device",
+            "event.telltaledns_device_anomaly",
+            device="10.1.1.50",
+        )
+
+
+async def test_relearn_needs_control(hass: HomeAssistant, fake, setup) -> None:
+    await setup()
+    with pytest.raises(ServiceValidationError, match="Let Home Assistant"):
+        await call(
+            hass,
+            "telltaledns.relearn_device",
+            "event.telltaledns_device_anomaly",
+            device="10.1.1.50",
+        )
+    assert fake.writes() == []
+
+
+async def test_renamed_and_deleted_service(
+    hass: HomeAssistant, fake, setup, freezer
+) -> None:
+    """Services of people's own can change while Home Assistant runs."""
+    fake.services["games"] = "Games"
+    entry = await setup(allow_control=True, services=["games", "tiktok"])
+    switch = "switch.group_kids_block_games"
+    registry = er.async_get(hass)
+    fake.services["games"] = "Online games"
+    await tick(hass, freezer, 601)
+    # The name follows; the entity ID, which automations use, doesn't.
+    name = "Group kids Block Online games"
+    assert hass.states.get(switch).attributes["friendly_name"] == name
+    assert registry.async_get(switch).original_name == "Block Online games"
+
+    # An older node, asked while the cluster is upgraded, knows no such services.
+    del fake.services["games"]
+    fake.node_version = "0.14.0"
+    await tick(hass, freezer, 601)
+    assert value(hass, switch) == "off"
+    fake.node_version = "0.15.0"
+    fake.forbidden = {"/services"}
+    await tick(hass, freezer, 601)
+    assert value(hass, switch) == "off"
+
+    fake.forbidden = set()
+    await tick(hass, freezer, 601)
+    assert hass.states.get(switch) is None
+    assert registry.async_get(switch) is None
+    assert registry.async_get("switch.group_default_block_games") is None
+    assert value(hass, "switch.group_kids_block_tiktok") == "off"
+
+    fake.services["games"] = "Games"
+    await tick(hass, freezer, 601)
+    assert value(hass, switch) == "off"
+    # Deleted while the integration wasn't running.
+    await hass.config_entries.async_unload(entry.entry_id)
+    del fake.services["games"]
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(switch) is None
 
 
 async def test_flush_cache(hass: HomeAssistant, fake, setup) -> None:

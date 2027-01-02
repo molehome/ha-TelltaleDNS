@@ -370,6 +370,9 @@
     "change_failed": {
       "message": "TelltaleDNS didn't make the change: {error}"
     },
+    "change_incomplete": {
+      "message": "Not every TelltaleDNS node did all of it: {error}"
+    },
     "not_a_blocking_switch": {
       "message": "Choose a TelltaleDNS blocking switch for this action."
     },
@@ -541,6 +544,20 @@
         "group": {
           "name": "Group",
           "description": "The same groups."
+        }
+      }
+    },
+    "relearn_device": {
+      "name": "Relearn device",
+      "description": "Makes TelltaleDNS learn a device's usual traffic again, after it changed for good. Three kinds of anomaly then stay quiet for the device for up to 3 days: unusually many queries, unusually many queries to one domain, and new domains. It can't be undone, and whatever the device does now becomes its usual, even if it has been compromised. Needs TelltaleDNS 0.15.0 or later.",
+      "fields": {
+        "device": {
+          "name": "Device",
+          "description": "Its address, such as the event's address, or the name you gave it in TelltaleDNS. A name TelltaleDNS got from your router doesn't work here."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why. Kept in TelltaleDNS's audit log."
         }
       }
     }

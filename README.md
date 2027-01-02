@@ -65,7 +65,7 @@ Home Assistant signs in to TelltaleDNS with an API token. Make one just for Home
 | `config:write:groups` | Safe search, YouTube restriction and blocked services | | ✓ |
 | `config:write:lists` | Turning filter lists on and off | | ✓ |
 | `config:write:rules` | Allowing and blocking single domains | | ✓ |
-| `config:write:anomalies` | Muting anomalies | | ✓ |
+| `config:write:anomalies` | Muting anomalies and relearning devices | | ✓ |
 | `ops:cache` | Flushing the cache | | ✓ |
 | `ops:annotate` | Chart notes | | ✓ |
 | `ops:drill` | Failover drills | | Only if you want them |
@@ -136,11 +136,12 @@ Most of it is read every 30 seconds; versions, filter lists and top lists every 
 | --- | --- |
 | Blocking | A switch for everyone, and one for each group |
 | Safe search and YouTube restriction | For each group |
-| Block a service | For each group: pick services such as TikTok or Roblox in the options |
+| Block a service | For each group: pick services such as TikTok or Roblox in the options, or your own (TelltaleDNS 0.15.0 or later) |
 | A single domain | [Allow or block it](#allow-or-block-a-domain), for everyone, a group or a device |
 | Filter lists | A switch for each, and a button to refresh them all |
 | Anomalies | Acknowledge one or all of them, so TelltaleDNS stops counting them |
 | Mute anomalies | [Stop the ones you understand](#mute-an-anomaly) from counting |
+| Relearn a device | [Teach TelltaleDNS its new usual traffic](#relearn-a-device) after a lasting change. Needs TelltaleDNS 0.15.0 or later |
 | Cache | A button that makes every node forget its cached answers, for after a DNS change |
 | Chart note | Send it a message with `notify.send_message`, such as "Router restarted", and TelltaleDNS marks that moment on its charts. One line, 200 characters at most |
 | Maintenance | A switch for each node. It mutes alerts about the node, which keeps answering DNS |
@@ -158,7 +159,8 @@ It's off by default. Without it, the integration never sends a change.
 - **YouTube restriction needs safe search.** It's unavailable while safe search is off.
 - **Most anomalies need a learning period** in TelltaleDNS, 7 days by default. A burst of names that don't exist is reported from the start. Findings that already existed when Home Assistant started don't trigger the event.
 - **A failover drill takes DNS away on purpose.** It shows whether your devices switch to the other node. Devices without a second DNS server lose DNS until it ends, by itself after a minute (5 at most with the action), or when you turn the switch off. TelltaleDNS refuses one when no other node can answer, and allows one every 10 minutes. Try it on [one group](#actions) first; the report is on TelltaleDNS's Cluster page.
-- **Something that goes on is reported every hour.** TelltaleDNS raises a new finding for each hour a device stays unusual, and a lasting change may never become its new normal ([reported](https://github.com/paimonsoror/telltaledns/issues/251)). The event marks the same device, kind and domain as a `repeat` for 24 hours, and the phone notification skips repeats, so you hear about it once a day. To stop it altogether, [mute that kind for the device](#mute-an-anomaly).
+- **Something that goes on is reported every hour.** TelltaleDNS raises a new finding for each hour a device stays unusual, and doesn't learn from those hours, so a lasting change never becomes normal by itself. The event marks the same device, kind and domain as a `repeat` for 24 hours, and the phone notification skips repeats, so you hear about it once a day. To stop it altogether, [relearn the device](#relearn-a-device) if its traffic is steadily higher now, or [mute that kind](#mute-an-anomaly) if it comes in occasional bursts.
+- **Blocked services of your own** (TelltaleDNS 0.15.0 or later) are in the options beside the built-in ones. When you rename one in TelltaleDNS, its switches follow within 10 minutes and keep their entity IDs. When you delete one, its switches go too.
 - **Installing updates from Home Assistant is the least tested part.** Automated tests cover it, but it hasn't yet been used on a real installation.
 - **Restarting Home Assistant can look like an anomaly.** It may look up the names of many local addresses as it starts, which TelltaleDNS can report as "Looking up many local addresses" from Home Assistant's own address. That's harmless: acknowledge it, or [mute that kind](#mute-an-anomaly) for Home Assistant's address.
 - **Each node judges the upstream servers for itself.** You see the view of the node Home Assistant is connected to, which is the first address while that answers.
@@ -196,6 +198,7 @@ The first one sends the device and domain through Apple's or Google's push servi
 | `telltaledns.allow_domain`, `telltaledns.block_domain` | A blocking switch | [For everyone, a group or a device](#allow-or-block-a-domain) |
 | `telltaledns.remove_domain_rule` | A blocking switch | Undoes either |
 | `telltaledns.mute_anomalies`, `telltaledns.unmute_anomalies` | The device anomaly event | [For some devices or groups](#mute-an-anomaly) |
+| `telltaledns.relearn_device` | The device anomaly event | [For one device](#relearn-a-device), after a lasting change |
 | `telltaledns.start_maintenance` | A maintenance switch | For a set time, with an optional reason |
 | `telltaledns.start_drill` | A failover drill switch | For 15 seconds to 5 minutes, for everyone or one group |
 
@@ -261,6 +264,27 @@ data:
 
 TelltaleDNS still records it, but it no longer counts as an anomaly or raises an alert. **A mute hides the real thing too**, so keep it to one kind and one device, and give it an end. `telltaledns.unmute_anomalies` with the same kinds, devices and groups removes it.
 
+### Relearn a device
+
+When a device's traffic has changed for good, such as a new backup job that runs all day, have TelltaleDNS learn what is usual for it again. This needs TelltaleDNS 0.15.0 or later on every node:
+
+```yaml
+action: telltaledns.relearn_device
+target:
+  entity_id: event.telltaledns_device_anomaly
+data:
+  device: 192.168.1.20
+  note: New backup job since Monday
+```
+
+- **Do it only when you know why the traffic changed.** Whatever the device does now becomes its usual, even if it has been compromised. It can't be undone.
+- **Three kinds of anomaly go quiet for the device while it learns:** unusually many queries (`rate_spike`) for about 3 days, unusually many queries to one domain (`domain_volume`) for about a day, and new domains (`drift`) for about 3 days. The others go on as before.
+- **It's for a steady change.** Something that runs only now and then, such as a nightly job, is reported again afterwards: [mute it](#mute-an-anomaly) instead. Relearn while the device is doing its usual work, not while it's idle or off.
+- `device` is an address, such as the event's `address`, or a name you gave the device in TelltaleDNS. Names it got from your router don't work here.
+- Each node learns for itself. If one couldn't do it, the action says which: run it again once that node is back.
+
+There is no button for this in the phone notification on purpose: it deserves a look first.
+
 ## Top devices on a dashboard
 
 Turn on **Show top devices and domains** in the integration's options, then add a **Markdown** card with this content. For domains, use `sensor.telltaledns_top_domains_24_hours` or `sensor.telltaledns_top_blocked_domains_24_hours`.
@@ -282,6 +306,7 @@ Turn on **Show top devices and domains** in the integration's options, then add 
 | **This API token can only read** | Use a token with the change permissions, or leave **Let Home Assistant make changes** off |
 | **Can't reach TelltaleDNS at this address** | Open the address in a browser. It's the web page's address (port 8053 unless you changed it), not the DNS port |
 | **TelltaleDNS didn't make the change: …** | The rest of the message is TelltaleDNS's own reason, often a missing permission. [Which one?](#the-api-token) |
+| **Not every TelltaleDNS node did all of it: …** | The message names the node and why. The other nodes did it. Try again once that node is back or upgraded |
 | No groups or filter lists | Make a token with `config:read` |
 | Active alerts is unknown | Neither address you entered is the primary, or it can't be reached. Enter the primary as the address or the second node |
 | Top lists are unavailable | The token is limited to one group. Make one for **All groups** |

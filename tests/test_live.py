@@ -457,6 +457,63 @@ async def test_mute_flush_and_note(
     await hass.config_entries.async_remove(entry.entry_id)
 
 
+@pytest.mark.parametrize("token", ["chosen", "write"])
+async def test_relearn_device(
+    hass: HomeAssistant, socket_enabled, cluster, token: str
+) -> None:
+    """Both nodes answer, though a cluster this young has learned nothing yet."""
+    entry = await connect(hass, cluster, token)
+    client = entry.runtime_data.client
+    result = await client._request(
+        "POST",
+        "/analytics/anomalies/relearn",
+        params={"dryRun": "true"},
+        body={"client": KID},
+    )
+    assert len(result["nodes"]) == 2
+    assert not [n for n in result["nodes"] if n.get("error") or n.get("warning")]
+    action, event = "telltaledns.relearn_device", "event.telltaledns_device_anomaly"
+    with pytest.raises(HomeAssistantError, match="nothing to relearn"):
+        await call(hass, action, event, device=KID, note="A test")
+    with pytest.raises(HomeAssistantError, match="nobody-knows-me"):
+        await call(hass, action, event, device="nobody-knows-me")
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_own_service(hass: HomeAssistant, socket_enabled, cluster) -> None:
+    """A service of one's own: blocked, renamed and deleted."""
+    second = cluster[1]
+    entry = await connect(hass, cluster, "write")
+    client = entry.runtime_data.client
+
+    async def write(method: str, name: str | None = None) -> None:
+        body = name and {"name": name, "rules": ["||games.example.net^"]}
+        await client._request(method, "/services/games", body=body)
+        entry.runtime_data._slow_due = None
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    await write("PUT", "Games")
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "services": ["games"]}
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    client = entry.runtime_data.client
+    switch = "switch.group_kids_block_games"
+    await call(hass, "switch.turn_on", switch)
+    await becomes(second, "games.example.net", KID, BLOCKED)
+    await becomes(second, "games.example.net", OTHER, REAL)
+    await write("PUT", "Online games")
+    name = hass.states.get(switch).attributes["friendly_name"]
+    assert name.endswith("Block Online games")
+    await call(hass, "switch.turn_off", switch)
+    await becomes(second, "games.example.net", KID, REAL)
+    await write("DELETE")
+    assert hass.states.get(switch) is None
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
 async def test_upstreams_and_alerts(
     hass: HomeAssistant, socket_enabled, cluster
 ) -> None:

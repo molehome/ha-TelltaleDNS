@@ -17,6 +17,9 @@ For whoever works on this next. This repository is public: keep addresses, host 
 - **Upstreams are one node's view.** `/upstreams` isn't merged over the cluster, so after a failover the numbers are the other node's.
 - **Only the primary knows the alerts.** Elsewhere `/alerts` says `evaluating: false` with an empty list, which must not be shown as "no alerts". `api.py` then asks the other address.
 - **Rules and mutes have a name made from what they're for** (`entry_name`), so making one again replaces it and removing one needs no list. Changing how that name is made would orphan the ones people have.
+- **Relearning** resets `rate_spike`, `domain_volume` and `drift` only. The request succeeds even if a node failed or did only part of it, so each node's `error` and `warning` is checked (as `error` is for the cache flush). A 404 means an unknown device or a version before 0.15.0: only `/system/info` tells which. Send the finding's `address`, not its `device`: names from the router or mDNS are refused. Keep it out of the phone notification, where one tap could make a compromised device's traffic its usual.
+- **A cluster this young has nothing to relearn,** so the live test can only check that both nodes answer and that we say so. Baselines need hours of traffic.
+- **Services of people's own** (0.15.0) can be renamed and deleted. `/services` gives each a `source` only since 0.15.0, and without one a missing service isn't taken as deleted: during an upgrade the older node doesn't know them, and the switches would go.
 - **Event listeners in tests** need `@callback`, or the order of events isn't guaranteed.
 - **Pinned test libraries** in `requirements_test.txt` match what Home Assistant 2026.10 pins. Run the tests in a clean environment before pushing: a missing one passes locally and fails on GitHub. Dependabot proposes updates to `ruff` and the GitHub Actions only; the pinned ones are on its ignore list in `.github/dependabot.yml`, so add any new pin there too.
 
@@ -56,7 +59,7 @@ TELLTALE_BIN=$PWD/telltale python -m pytest tests/test_live.py
 
 ## Next
 
-Ideas and work for later go in [BACKLOG.md](BACKLOG.md), with the date. Most of it waits for TelltaleDNS 0.15.0.
+Ideas and work for later go in [BACKLOG.md](BACKLOG.md), with the date.
 
 ## Releasing
 

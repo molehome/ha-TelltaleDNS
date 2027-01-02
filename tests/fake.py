@@ -1,4 +1,4 @@
-"""A stand-in for a TelltaleDNS cluster, with answers shaped like 0.13.0's."""
+"""A stand-in for a TelltaleDNS cluster, with answers shaped like 0.15.0's."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ class FakeTelltale:
         self.install = {"install": "container", "enabled": False}
         self.update: dict[str, Any] = {
             "state": "available",
-            "latest": "0.14.0",
+            "latest": "0.16.0",
             "notesUrl": "https://example.com/notes",
             "how": "Pull the new image.",
         }
@@ -114,6 +114,12 @@ class FakeTelltale:
         self.mutes: dict[str, dict[str, Any]] = {}
         self.notes: list[str] = []
         self.flush_errors: dict[str, str] = {}
+        self.node_version = "0.15.0"
+        self.services = {"tiktok": "TikTok", "roblox": "Roblox"}
+        # What each node says went wrong with a relearn, and who was relearned.
+        self.relearn_says: dict[str, dict[str, str]] = {}
+        self.relearned: list[dict[str, Any]] = []
+        self.has_baselines = True
         self.top = {
             "clients": [
                 {"key": "10.1.1.50", "name": "garden-camera", "count": 90},
@@ -201,7 +207,7 @@ class FakeTelltale:
                 }
             case ["system", "info"]:
                 return {
-                    "version": "0.13.0",
+                    "version": self.node_version,
                     "node": self.host_names[self.origin],
                     "filterNames": 1234,
                     "build": {"install": "container"},
@@ -255,7 +261,7 @@ class FakeTelltale:
                 nodes = [
                     {
                         "nodeId": node_id,
-                        "version": "0.13.0",
+                        "version": self.node_version,
                         "qps": 1.5,
                         "servfailPercent": 0.0,
                         "upstreamP90Ms": 12.0,
@@ -284,14 +290,15 @@ class FakeTelltale:
                     "maintenance": [],
                 }
             case ["services"]:
+                # Older versions have neither `source` nor services of your own.
+                new = {} if self.node_version < "0.15" else {"source": "custom"}
                 return {
                     "items": [
-                        {"id": "tiktok", "name": "TikTok"},
-                        {"id": "roblox", "name": "Roblox"},
+                        {"id": i, "name": n, **new} for i, n in self.services.items()
                     ]
                 }
             case ["nodes", node, "update"]:
-                return {"node": node, "version": "0.13.0", **self.install}
+                return {"node": node, "version": self.node_version, **self.install}
             case ["config", "entries"]:
                 kind = query["kind"]
                 return {
@@ -338,6 +345,19 @@ class FakeTelltale:
                     a for a in self.anomalies if a["id"] not in data["ids"]
                 ]
                 return {"acknowledged": len(data["ids"])}
+            case ["analytics", "anomalies", "relearn"]:
+                if self.node_version < "0.15":
+                    raise Refused(404, f"no API route `{path}`")
+                if data["client"] == "garden-camera":
+                    raise Refused(404, "no such device", "Use its address.")
+                self.relearned.append(deepcopy(data))
+                return {
+                    "applied": self.has_baselines,
+                    "nodes": [
+                        {"node": n["site"], **self.relearn_says.get(n["site"], {})}
+                        for n in self.nodes.values()
+                    ],
+                }
             case ["blocking", "resume"]:
                 self.pauses = [
                     p

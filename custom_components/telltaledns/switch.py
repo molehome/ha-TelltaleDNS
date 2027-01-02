@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DEFAULT_DRILL_SECONDS, DOMAIN
@@ -32,13 +33,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
 
     def group_switches(name: str) -> list[SwitchEntity]:
-        switches: list[SwitchEntity] = [
-            TelltaleGroupSafeSearch(coordinator, name),
-            *(
-                TelltaleGroupService(coordinator, name, service_id)
-                for service_id in coordinator.service_ids
-            ),
-        ]
+        switches: list[SwitchEntity] = [TelltaleGroupSafeSearch(coordinator, name)]
         if coordinator.data.blocking is not None:
             switches.append(TelltaleGroupBlocking(coordinator, name))
         return switches
@@ -51,6 +46,7 @@ async def async_setup_entry(
         lambda: coordinator.data.groups or {},
         group_switches,
     )
+    _follow_services(hass, coordinator, async_add_entities)
     add_for_each(
         coordinator,
         async_add_entities,
@@ -70,6 +66,51 @@ async def async_setup_entry(
         lambda: coordinator.data.nodes if len(coordinator.data.nodes) > 1 else [],
         lambda node: [TelltaleDrill(coordinator, node)],
     )
+
+
+@callback
+def _follow_services(
+    hass: HomeAssistant,
+    coordinator: TelltaleCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Keep one switch for each group and chosen service, while the service exists.
+
+    People can rename and delete services of their own.
+    """
+    entry_id = coordinator.config_entry.entry_id
+    shown: set[tuple[str, str]] = set()
+
+    @callback
+    def follow() -> None:
+        groups = coordinator.data.groups or {}
+        new = []
+        for service_id in coordinator.service_ids:
+            if coordinator.has_service(service_id):
+                pairs = {(group, service_id) for group in groups} - shown
+                new += sorted(pairs)
+                continue
+            registry = er.async_get(hass)
+            shown.difference_update({p for p in shown if p[1] == service_id})
+            # Also those of a service that was deleted while this wasn't running.
+            for item in er.async_entries_for_config_entry(registry, entry_id):
+                if item.domain == SWITCH_DOMAIN and any(
+                    item.unique_id == _service_unique_id(entry_id, group, service_id)
+                    for group in groups
+                ):
+                    registry.async_remove(item.entity_id)
+        if new:
+            shown.update(new)
+            async_add_entities(
+                [TelltaleGroupService(coordinator, *pair) for pair in new]
+            )
+
+    follow()
+    coordinator.config_entry.async_on_unload(coordinator.async_add_listener(follow))
+
+
+def _service_unique_id(entry_id: str, group: str, service_id: str) -> str:
+    return f"{entry_id}_group_{group}_service_{service_id}"
 
 
 class TelltaleSwitch(SwitchEntity):
@@ -266,9 +307,23 @@ class TelltaleGroupService(TelltaleGroupEntity, TelltaleSwitch):
         super().__init__(coordinator, group, f"service_{service_id}")
         self._service_id = service_id
         self._attr_translation_key = "group_service"
-        self._attr_translation_placeholders = {
-            "service": coordinator.service_names.get(service_id, service_id)
-        }
+        self._attr_translation_placeholders = {"service": self._service_name}
+
+    @property
+    def _service_name(self) -> str:
+        return self.coordinator.service_names.get(self._service_id, self._service_id)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Follow a new name."""
+        if self.translation_placeholders["service"] != self._service_name:
+            self._attr_translation_placeholders = {"service": self._service_name}
+            # Home Assistant keeps the name until told otherwise.
+            self.__dict__.pop("name", None)
+            er.async_get(self.hass).async_update_entity(
+                self.entity_id, original_name=self.name
+            )
+        super()._handle_coordinator_update()
 
     @property
     def is_on(self) -> bool:

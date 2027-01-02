@@ -24,6 +24,7 @@ from .api import (
     TelltaleClient,
     TelltaleError,
     TelltaleForbiddenError,
+    TelltaleIncompleteError,
     TelltaleNotFoundError,
     entry_name,
 )
@@ -131,7 +132,10 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         )
         self.service_ids: list[str] = entry.options.get(CONF_SERVICES, [])
         self.top_lists: bool = entry.options.get(CONF_TOP_LISTS, False)
+        # The services TelltaleDNS can block, by ID.
         self.service_names: dict[str, str] = {}
+        # Whether a chosen service missing from those was deleted, and isn't just unread.
+        self._services_complete = False
         self.is_admin = False
         # What each node calls itself, for those Home Assistant has the address of.
         self.node_names: dict[str, str] = {}
@@ -148,9 +152,6 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         try:
             self.is_admin = (await self.client.me()).get("role") == "admin"
             self.node_names = await self.client.node_names()
-            if self.allow_control and self.service_ids:
-                services = await self._optional(self.client.services()) or []
-                self.service_names = {s["id"]: s["name"] for s in services}
         except TelltaleAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except TelltaleError as err:
@@ -225,6 +226,7 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         data.updates = await self._updates(data) if slow else self.data.updates
         data.top = await self._top() if slow else self.data.top
         if slow:
+            await self._read_services()
             # Follow an installation closely; otherwise look now and then.
             self._slow_due = (
                 None
@@ -246,6 +248,27 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         ids = list(data.nodes) or [LOCAL_NODE]
         results = await asyncio.gather(*(read(i) for i in ids))
         return {i: r for i, r in zip(ids, results, strict=True) if r}
+
+    async def _read_services(self) -> None:
+        """Read the services' names, which change for those people define themselves.
+
+        If that fails, the names from last time still do.
+        """
+        if not self.allow_control or not self.service_ids:
+            return
+        try:
+            services = await self.client.services()
+        except TelltaleError as err:
+            LOGGER.debug("Can't read the services: %s", err)
+            return
+        self.service_names = {s["id"]: s["name"] for s in services}
+        # Before 0.15.0 there is no `source`, and no services of people's own: while a
+        # cluster is upgraded, the older node's answer mustn't count as a deletion.
+        self._services_complete = any(s.get("source") for s in services)
+
+    def has_service(self, service_id: str) -> bool:
+        """Whether a service exists, as far as can be told."""
+        return service_id in self.service_names or not self._services_complete
 
     async def _top(self) -> dict[str, list[dict[str, Any]]]:
         """Read the top lists. They're extra: without them the rest still works."""
@@ -347,6 +370,11 @@ class TelltaleCoordinator(DataUpdateCoordinator[TelltaleData]):
         name = self._mute_name(devices, groups, kinds)
         await self.async_change(self.client.delete_mute(name))
 
+    async def async_relearn(self, device: str, note: str | None = None) -> None:
+        """Have TelltaleDNS learn a device's usual traffic again."""
+        self._require_control()
+        await self.async_change(self.client.relearn(device, note))
+
     def _mute_name(
         self, devices: list[str], groups: list[str], kinds: list[str]
     ) -> str:
@@ -442,6 +470,12 @@ def _is_drill(window: dict[str, Any]) -> bool:
 
 
 def _change_failed(err: TelltaleError) -> HomeAssistantError:
+    if isinstance(err, TelltaleIncompleteError):
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="change_incomplete",
+            translation_placeholders={"error": str(err)},
+        )
     return HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key="change_failed",
